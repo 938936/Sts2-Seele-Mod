@@ -21,5 +21,13 @@ public partial class MainFile : Node
         Harmony harmony = new(ModId);
 
         harmony.PatchAll();
+
+        // CombatSolver compat layer (compiled in only when the solver DLL was
+        // present at build time; no-ops when the solver mod is not loaded).
+        OnSolverCompatReady();
     }
+
+    // Implemented in SolverCompat/SolverCompatBootstrap.cs when building with
+    // the CombatSolver reference; otherwise the call is compiled out.
+    static partial void OnSolverCompatReady();
 }

@@ -16,14 +16,21 @@ public class BaiHuaLingYuPower() : SeleePower
     protected override IEnumerable<IHoverTip> ExtraHoverTips => [
         HoverTipFactory.ForEnergy(this),
     ];
+    
+    public override decimal ModifyMaxEnergy(Player player, decimal amount)
+    {
+        if (player != base.Owner.Player)
+        {
+            return amount;
+        }
+        return amount + (decimal)base.Amount;
+    }
 
     public override async Task AfterEnergyReset(Player player)
     {
         if (player == base.Owner.Player)
         {
-            Flash();
             await CreatureCmd.Damage(new ThrowingPlayerChoiceContext(), base.Owner, base.Amount, ValueProp.Unblockable | ValueProp.Unpowered, null, null);
-            await PlayerCmd.GainEnergy(base.Amount, player);
         }
     }
 }

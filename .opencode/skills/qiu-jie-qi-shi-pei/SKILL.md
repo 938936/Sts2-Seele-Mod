@@ -1,0 +1,250 @@
+---
+name: qiu-jie-qi-shi-pei
+description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗路线求解器"（CombatSolver），使求解器能计算该mod内容的战斗路线并全自动执行；也用于排查求解器模拟与实机不一致、部署漂移、构建/安装失败等问题。当用户要求适配求解器、完善求解器对某张卡/能力的建模、修复求解器计算错误、或分析求解器日志/问题包时触发。Triggers on keywords: 求解器适配, CombatSolver, 路线求解器, 求解器建模, 求解器不一致, 求解器日志, 问题包.
+---
+
+# 战斗路线求解器适配
+
+本 skill 面向**内容mod作者**（当前案例：希儿mod），描述如何在不修改求解器代码的前提下，让"战斗路线求解器"（CombatSolver）正确模拟本mod的卡牌/能力/遗物，并由求解器全自动完成战斗；同时给出问题定位与经验记录方法。
+
+对齐版本：CombatSolver v1.0.6（HotKernel v2）+ 游戏 v0.114.0。求解器升级后本 skill 的接口清单可能变化——以 `docs/求解器适配记录.md` §7 的维护清单为准。
+
+## 目录
+
+1. [核心原则](#核心原则)
+2. [前置认知：求解器架构与适配边界](#前置认知求解器架构与适配边界)
+3. [适配工作流](#适配工作流)
+4. [代码路径与说明](#代码路径与说明)
+5. [问题定位方法](#问题定位方法)
+6. [适配经验记录方法](#适配经验记录方法)
+7. [参考资料](#参考资料)
+
+## 核心原则
+
+1. **不修改求解器代码**：其仓库与部署文件零改动。所有适配从内容mod侧用 Harmony 补丁完成（经 Krafs.Publicizer 获得编译期 internal 访问 + 运行期 IgnoresAccessChecksTo）。
+2. **条件启用**：构建期检测求解器 DLL（本地 mods 目录 + Steam 创意工坊目录都要检测），存在才编译适配层；运行期再检测求解器程序集是否加载、内部接口签名是否齐全，任一不满足即**静默禁用**——未安装求解器的用户零影响。
+3. **正确性准绳 = 模拟终局状态与实机逐字段一致**（`ContinuationStamp` 比对），不是胜率手感。配方有偏差时实机会以「预测状态与实机不一致」暂停暴露。
+4. **对原版行为零改动**：所有配方按 Entry 查找，未命中即放行原实现；补丁只拦截本mod内容。
+5. **高精度适配**：任何卡牌/能力/遗物/药水都优先参照原版等价卡牌的实现方式建模（本地化检索 → 原版卡 → 求解器同款原语），**不能因为"没时间/没要求"就停留在近似**。只有在确认不存在原版等价物、且无法用现有原语精确表达时，才允许使用近似，并在 `SeleeCardRecipes.cs` 头部注释与 `docs/求解器适配记录.md` §6 显式记录（近似必须低估价值，不得高估）。
+6. **引用官方文档前先验证版本**：求解器 `docs/third-party/` 描述的是旧架构（46 张 `XxxMirrors.Registry`），v1.0.x 已删除，**不要按旧文档写注册代码**。
+
+## 前置认知：求解器架构与适配边界
+
+运行链：主线程捕获战斗根（`CombatRootSnapshot.Capture` → `HotRootBuilder.BuildFromLive`）→ 冻结 `HotRules`（每根的定义表 + 字节码 + 钩子分桶）+ 纯值 `CombatHotState` → 后台 `HotSearchCoordinator` 束搜索 → `SolverController` 部署 → `ContinuationStamp` 跨回合校验。
+
+| 机制 | 要点（寻找注入缝的依据） |
+| --- | --- |
+| 门禁 | `VanillaRootGate.ValidateVanillaOnly` 要求战斗根内所有模型来自 sts2.dll；外来模型抛 `IncompatibleGameplayModException` → 覆盖层「求解器暂未适配此内容性 Mod」。唯一入口是替换该门禁。Rust 内核资格另有原版性检查，本mod内容会使其自动失格回退 C# HotKernel（日志 `RUST_KERNEL_INCOMBAT_EXCLUDED code=...`）。 |
+| 定义导入 | 卡牌/能力**数值**从实机 CardModel/PowerModel 动态提取（费用/伤害/格挡/变量/关键词/目标）；**效果**查静态目录（原版卡→字节码，原版能力→HookMask）。未知 Entry 导入为**静默无效**（不崩溃）：卡牌空字节码、能力 HookMask=None。 |
+| 效果执行 | `HotCombatEngine.ExecuteCardEffects` 是卡牌效果的唯一漏斗（字节码/自定义卡都经它）。 |
+| 能力钩子 | `HotCombatEngine.DispatchSinglePowerHook` 是能力钩子的唯一漏斗（按 def.HookMask 过滤后）。 |
+| 回合阶段 | 玩家回合开始/结束分白名单波与"其余"波；未知能力走"其余"波（`DispatchAfterSideTurnStartRemaining` / `AfterTurnEnd`）。 |
+| 状态指纹 | `ContinuationStamp` 全字段序列化（卡牌状态键含关键词/变量/费用/私有计数）。跨回合 `SEARCH_REUSED validation=exact_state_text` 或 `SEARCH_REUSE_MISS`（附 `STATE_DIFF` 字段级差异）。部署时 `FindCardForDeployment` 用 `FormatLiveChoiceCardKey` 按状态键找实机手牌。 |
+| 路线缓存 | `SolvedRouteCache` 持久化到 `user://combat-solver-routes/`，键含模组程序集 MVID——**适配层每次重建后旧缓存自动失效**。 |
+
+## 适配工作流
+
+### 3.1 从零建立适配层（新mod接入时）
+
+1. **csproj 条件引用（检测顺序：显式覆盖 → 本地 mods → Steam 创意工坊）**：本项目的完整实现见 `Selee.csproj` 的 `CombatSolver` 注释段，检测逻辑：
+   1. `$(CombatSolverDllPath)` 显式覆盖（local.props 或 `/p:` 传入）；
+   2. 本地 mods 目录手动安装：`$(ModsPath)求解器v1.0.6\CombatSolver.dll`、`$(ModsPath)CombatSolver\CombatSolver.dll`；
+   3. **Steam 创意工坊订阅**（STS2 的 appid 为 2868840）：`<steamapps>/workshop/content/2868840/<publishedId>/CombatSolver.dll`——用 `$(SteamLibraryPath)/workshop/content/2868840/*/CombatSolver.dll` 通配一层发布项目录，并回退 `$(Sts2Path)/../workshop/content/2868840/*/CombatSolver.dll`（多库 Steam 安装时游戏与创意工坊内容可能在不同盘）。
+   命中后加 `<Reference Include="CombatSolver" Private="false">` + `<Publicize Include="CombatSolver">`；全部未命中则 `<Compile Remove="SeleeCode\SolverCompat\**">` 整树排除。**只查 mods 目录是不够的**——创意工坊订阅是玩家最主流的安装方式。
+2. **编译缝隙**：主入口用 `static partial void OnSolverCompatReady()`（partial 方法未实现时编译器整体移除调用）。
+3. **运行期双重自检**（`SolverCompatBootstrap`）：扫描已加载程序集找 `CombatSolver`（未找到挂 `AssemblyLoad` 等待）；`VerifySeams()` 用 `type.GetMethods(All).Any(m => m.Name == ...)` 做名称存在性检查（**不要用 `AccessTools.Method(type, name)`**，多重重载抛 `AmbiguousMatchException`），任一缺失 → 记录缺失清单并静默禁用。
+4. **安装补丁**：独立 Harmony 实例 `"{ModId}.SolverCompat"`；`Apply()` 逐项 patch，异常捕获后整层禁用并记日志。
+5. **内容注册**：卡牌/能力/遗物配方注册（见 3.2）。
+
+### 3.2 新增一张卡/一个能力的适配步骤
+
+1. **读真实实现**：读本mod卡牌源码（`SeleeCode/Cards/*.cs`）与能力源码，列出 OnPlay 的**有序**命令序列与钩子重写。
+2. **定配方键**：按 `SeleeSim.EntryOf(type)` 注册（**注意 BaseLib 会给 Entry 加根命名空间前缀**，如 `SELEE-SELEE_DA_JI`；直接抄 `EntryOf`，不要手写 Slugify）。
+3. **参照原版等价卡写效果**（标准流程，见 §3.3）：先在原版找等价卡并复用求解器对它的处理与原语，再按真实顺序实现（原语速查见 §4.4）。卡牌配方结构 `SeleeCardRecipe { Effect, ReferencedPowers, ReferencedCards, CanHealPlayer, SetupWeight, DynamicTargetType, AfterMoveToResultPile }`。找不到等价物才退化为近似并记录。
+4. **能力配方**（`SeleePowerRecipes`）：`SeleePowerRecipe { HookMask, Hook, OnDieJiaTrigger, OnGongMingTrigger, CanHealPlayer, SetupWeight }`。HookMask 决定引擎是否分发；未注册的钩子位可由适配层事件（叠加/共鸣）自行派发。能力同样优先参照原版等价能力（`HotCombatEngine.Powers.cs` 的 `HandleXxx`）。
+5. **根修复**（`HotRulesRepair.RepairRoot`，在 `BuildFromLive` 后缀里）会自动完成：写入 def 钩子掩码/元数据（init-only 属性走 `<X>k__BackingField` 反射）、预注册配方引用但未上场的能力/卡牌 def（追加数组+回写 `PowerDefIdByEntry`）、重建遗物钩子分桶、重算 `ActiveHookMask`。
+6. **自检语义边界**：能力钩子处理开头必须校验**事件主体是否是自己**（`args.TargetSlot == 实例 OwnerSlot`；伤害来源看 `args.ActorSlot`；回合侧看 `s.CurrentSide`）。全局广播钩子缺校验 = 模拟偏差的头号来源。
+
+### 3.3 参照原版卡牌建模（标准流程，所有内容适用）
+
+**这是所有适配的默认做法，不是"用户要求提高精度"时才做的可选项。** 任何卡牌/能力/遗物/药水在写配方前，都必须先找原版等价物并复用求解器对它的处理；找不到等价物才退化为近似（且必须记录为近似）。
+
+1. **本地化检索参照卡**：在 `sts2_src/localization/zhs/cards.json` 按效果中文描述搜索 → 得到原版卡 Entry（如 许愿 WISH / 护驾 GUARDS / 扯碎 TEAR_ASUNDER / 取回 FETCH / 全息影像 HOLOGRAM / 分离 SUNDER / 狠揍 BEAT_DOWN / 暴走 RAMPAGE）。
+2. **定位求解器对参照卡的处理**：在 `CombatSolver/src/HotKernel/Sim/HotCombatEngine.Cards.Core.cs` 的 `ExecuteCoreCustomCard` switch 中找对应 case（或 `Sim/Content/HotRegentNecro.cs` 等域分发；能力钩子看 `HotCombatEngine.Powers.cs` 的 `HandleXxx`）。
+3. **复用同一原语**（见 §4.4），不要重新发明轮子——求解器对原版卡的处理经过实机校验，复用可继承其正确性。
+4. **对照真实卡逐行核对**：按参照卡原实现核对结算顺序、条件、目标、层数变化（卡面文字不可靠，以代码为准）。
+5. **记录**：参照关系与验证结果写入 `docs/求解器适配记录.md` §6.1 表格。
+
+示例映射（已落地）：
+
+| 需求 | 参照原版卡 | 原语 |
+| --- | --- | --- |
+| 抽牌堆选牌+自动打出 | 许愿 WISH + 横祸 CATASTROPHE/倾泻 CASCADE | `RequestChoiceExcluding(DrawPile)` + `AutoPlayCard` |
+| 手牌变形 | 护驾 GUARDS / 下去 BEGONE | ChoiceGroup + 复刻 `TransformCardAt`（RemoveCard+AddGeneratedFixedCard） |
+| 弃牌堆选牌回抽牌堆 | 全息影像 HOLOGRAM / 清淤 DREDGE | 弃牌堆多选 + `HotCostModifiers` 费率修饰 + `HotRng` 随机位插入 |
+| 受伤次数计数 | 扯碎 TEAR_ASUNDER | `s.HistoryUnblockedHitsReceived` |
+| 本回合首次打出 | 取回 FETCH | 借 `HotCardFlags.FetchPlayedThisTurn` 旗标（读→打→设，回合末自动清） |
+| 击杀判定/重放 | 分离 SUNDER / 狠揍 BEAT_DOWN | 存活快照差 + `AutoPlayCard(selfIdx)` |
+| 战斗内成长 | 暴走 RAMPAGE | `Var0Delta`/`Var1Delta` 逐实例成长（参与指纹） |
+
+## 代码路径与说明
+
+### 4.1 适配层（本mod，`SeleeCode/SolverCompat/`）
+
+| 文件 | 职责 |
+| --- | --- |
+| `SolverCompatBootstrap.cs` | 求解器检测（AssemblyLoad 等待）、`VerifySeams` 自检、安装/禁用日志 |
+| `SolverCompatGate.cs` | Selee 感知门禁（替换 `VanillaRootGate.ValidateVanillaOnly`）；`HasSeleeContent` 供 Rust 资格补丁用 |
+| `SolverCompatPatches.cs` | 12 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
+| `SeleeSimContext.cs` | 共享模拟上下文：`EntryOf`、能力查/改/移除、叠加/共鸣事件派发、数值读取、`ApplyEntryUpgradeKeywords` |
+| `SeleeCardRecipes.cs` | 全部卡牌配方（按 Entry 分发） |
+| `SeleePowerRecipes.cs` | 全部能力配方 + `SeleePowerRuntimeVar`（运行时变量桥） |
+| `SeleeRelicRecipes.cs` | 遗物钩子配方 |
+| `MainFile.SolverCompat.cs` | `OnSolverCompatReady` 实现 |
+
+### 4.2 补丁清单（当前 12 个）
+
+| # | 目标 | 作用 |
+| --- | --- | --- |
+| 1 | `VanillaRootGate.ValidateVanillaOnly` 前缀 | Selee 感知门禁（放行 sts2/Selee/BaseLib，其他模组仍按原语义报错） |
+| 2 | `InCombatRustKernelEligibility.AssessHostEligibility` 前缀 | 本mod内容强制走 C# HotKernel |
+| 3 | `HotRootBuilder.BuildFromLive` 后缀 | 每回合根修复（def 元数据/预注册/遗物分桶/ActiveHookMask） |
+| 4 | `HotCombatEngine.ExecuteCardEffects` 前缀 | 按 Entry 分发卡牌配方，跳过空字节码 |
+| 5 | `HotCombatEngine.DispatchSinglePowerHook` 前缀 | 按 Entry 分发能力钩子配方 |
+| 6 | `HotRelics.DispatchRelicHook` 前缀 | 遗物钩子 |
+| 7 | `HotCombatEngine.GetEffectiveCardTargetType` 前缀 | 动态目标类型 |
+| 8 | `HotCombatEngine.ResolveMovedCardInPlay` 后缀 | 结果牌堆调整 |
+| 9 | `HotKeywords.ToMask` 前缀 | 自定义 [CustomEnum] 关键词映射为 None（原版对未知值抛异常） |
+| 10 | `HotImportSupport.FormatLiveChoiceCardKey` 后缀 | 过滤实机状态键中的自定义关键词 token，对齐指纹 |
+| 11 | `HotImportSupport.IsSemanticVar` 前缀 | 运行时可变能力变量排除出 def 变量表（经 `HotPower.Aux0/Aux1` 桥接，防每回合重搜） |
+| 12 | `HotCombatEngine.UpgradeCard` 后缀 | OnUpgrade 关键词变化同步（如落英+ 获得保留），防升级后状态键分叉 |
+
+> 选缝纪律：补丁目标必须在**非嵌套类**上；私有嵌套类（如 `HotRootBuilder+BuilderContext`）的 Harmony DMD 无法包装（报 `Unexpected null in ...Patch1`）。
+
+### 4.3 求解器源码参考（`CombatSolver/src/`）
+
+| 路径 | 用途 |
+| --- | --- |
+| `HotKernel/Import/HotRootBuilder.cs` | `BuildFromLive`、`EnsureCanonicalCardDef`/`EnsureCardDefForLiveInstance`（变体与 Var0/Var1 差值）、`ExtractSemanticVars`、`ExtractCardScalars`（Var0Index=Damage/Var1Index=Block 或回填） |
+| `HotKernel/Import/HotImportSupport.cs` | `FormatLiveChoiceCardKey`、`IsSemanticVar`、语义变量过滤 |
+| `HotKernel/Import/HotContinuationStamp.cs` | `AppendChoiceCardKey`（状态键格式，含 keywords/vars/private 段） |
+| `HotKernel/Import/VanillaRootGate.cs` | 原版门禁逻辑（门禁替换的基准） |
+| `HotKernel/Sim/HotCombatEngine.Cards.Core.cs` | `ExecuteCoreCustomCard` 大 switch——**每张原版卡的参考实现**；`EvaluateCalcVar`（计算变量公式） |
+| `HotKernel/Sim/HotCombatEngine.CardPlay.cs` | `ExecutePlayCard`/`AutoPlayCard`/`ResolveMovedCardInPlay`/`MoveCardToHandOrDiscard` |
+| `HotKernel/Sim/HotCombatEngine.Bytecode.cs` | `ExecuteCardEffects`、`ResolveOpAmount`、`HotCardOpKind` 语义 |
+| `HotKernel/Sim/HotCombatEngine.Powers.cs` | `DispatchHooksCore`/`DispatchSinglePowerHook`、各 `HandleXxx` 钩子处理 |
+| `HotKernel/Sim/HotCombatEngine.Damage.cs` | `ApplyPower`/`DealDamageInternal`/`HistoryUnblockedHitsReceived` 自增 |
+| `HotKernel/Sim/HotPiles.cs` | `MoveCard`/`RemoveCard`/`ZoneStart`（**MoveCard 不支持负偏移**，随机位用 `HotRng.NextInt(Shuffle, n+1)`） |
+| `HotKernel/Sim/HotCostModifiers.cs` | 费用修饰（`AddEnergyModifierExact`/`AddTempStarCost`） |
+| `HotKernel/Sim/Content/HotRegentNecro.cs` | GUARDS/BEGONE/FETCH/WISH/HOLOGRAM/DREDGE 等参照实现、`TransformCardAt` |
+| `HotKernel/Sim/Content/HotMonsters.cs` | 怪物机器（力量/召唤等，无需适配但排查偏差时对照） |
+| `HotKernel/Rules/HotCatalog.Cards.cs` / `HotCatalog.Powers.cs` | 原版目录（`CompileCardBytecode` switch、HookMask 表） |
+| `HotKernel/Rules/HotDefinitions.cs` | `HotCardDef`/`HotPowerDef`/`HotHookMask` 字段（init-only） |
+| `Runtime/SolverController.cs` | `RequestSearch`（搜索原因）、`FindCardForDeployment`（部署匹配）、失败消息格式化 |
+| `Runtime/SolvedRouteCache.cs` | 路线缓存（键含 MVID） |
+| `Runtime/InCombatRustKernelEligibility.cs` | Rust 资格与排除原因 |
+
+### 4.4 常用原语速查（`HotCombatEngine` internal static，publicizer 可直接调用）
+
+- **攻击**：`ExecuteSingleTargetAttack` / `ExecuteAllEnemiesAttack` / `ExecuteRandomEnemiesAttack(cardIdx, dmg, hits, powered)`；直接伤害 `DealDamageInternal(dealerSlot, targetSlot, dmg, isPoweredAttack, isUnblockable, cardIdx, cardDefId)`
+- **格挡/治疗/能量**：`GainBlockInternal(targetSlot, amount, isCardBlock, ...)` / `HealCreature` / `GainEnergy(ref s, rules, n)`
+- **抽牌/弃牌**：`DrawCards(ref s, ref cold, rules, scratch, n, fromHandDraw)` / `ExhaustCard(idx, causedByEthereal)` / `DiscardHandSnapshot`
+- **能力**：`ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, applierSlot, powerDefId, amount, isCardSource)` / `ApplyPowerById(HotPowerId, ...)` / `SetPowerAmount` / `RemovePowerAt` / `FindPowerIndex` / `GetPowerAmount`
+- **选牌**：`TrySelectMandatorySingleCard(pile, choiceKind, sourceDefId, filter, out idx)`（单选/必选）；`RequestChoiceExcluding(kind, sourceDefId, min, max, excludedUids, out sel)`（多选/可选，配 `scratch.BeginChoiceGroup(Unordered|Optional|MultiPick)` / `EndChoiceGroup()`）
+- **自动打出**：`AutoPlayCard(cardIdx, targetEnemySlot=-1, forceExhaust=false)`（任意牌堆、含已在打出牌；免费，对应 `CardCmd.AutoPlay`）
+- **变形**：`HotPiles.RemoveCard(idx)` + `AddGeneratedFixedCard(defId, pile, offset, upgraded, createdByPlayer)`（复刻 `TransformCardAt`）
+- **给牌**：`AddGeneratedFixedCard(defId, HotPileKind.Draw|Hand|Discard, dstOffset, upgraded, createdByPlayer)`；随机位 `HotRng.NextInt(ref s.Rng[(int)HotRngStream.Shuffle], DrawCount+1)`
+- **计数**：`s.HistoryUnblockedHitsReceived`（玩家未格挡伤害事件数）、`s.HistoryEtherealPlays`、`s.Counters[(int)HotCounterSlot.X]`
+- **本回合旗标**：`HotCardFlags.FetchPlayedThisTurn`（回合末自动清、参与指纹）
+- **数值**：`GetNamedVarInt(in card, def, name, fallback)` / `GetNamedVarDecimal`（含 Var0/Var1 差值）；`def.GetDamage/GetBlock/GetHits/GetMagic(upgradeLevel, varDelta)`
+- **成长**：`s.Cards[idx].Var0Delta/Var1Delta += inc`（Var0Index=Damage，Var1Index=Block 或回填的第二个数值变量；均入指纹）
+- **费用**：`HotCostModifiers.AddEnergyModifierExact(card, ref cold, 0, isAbsolute: true, expiration: (int)LocalCostModifierExpiration.WhenPlayed, isReduceOnly: false)` / `AddTempStarCost(card, ref cold, 0, clearsWhenTurnEnds: false, clearsWhenCardIsPlayed: true)`
+
+## 问题定位方法
+
+### 5.1 日志位置与开关
+
+- **求解器日志（核心证据）**：`%APPDATA%/SlayTheSpire2/logs/CombatSolver/<pid>-*/combat-*.jsonl`（godot.log 基本无求解器运行期输出；jsonl 按战斗落盘，战斗结束/定时刷新）。
+- **开关**：`%APPDATA%/SlayTheSpire2/combat_solver_settings.json` 中 `enableDetailedDiagnosticLogs=true`、`retainAllCombatLogs=true`（**游戏启动时读取，改后需重启**）。
+- **适配层日志**：godot.log 中 `[Selee/SolverCompat]` 前缀（安装成功/失败、`VerifySeams` 缺失接口清单、`stage=rootRepair exception=`、`ApplySeleePower 失败` 等）。
+- **游戏日志**：godot.log（自定义关键词崩溃等未捕获异常会在这里出现）。
+
+### 5.2 关键日志标记（按症状检索）
+
+| 标记 | 含义 |
+| --- | --- |
+| `SEARCH_SETUP_FAILURE` / `SEARCH_FAILURE` | 搜索初始化/执行失败（附异常；含门禁类型与消息） |
+| `COMBAT_ROOT_CAPTURE cards=N powers=N` | 根捕获成功与规模 |
+| `RUST_KERNEL_INCOMBAT_EXCLUDED code=...` | Rust 内核失格原因（本mod适配后应为 `code=selee_mod`） |
+| `SEARCH_REUSE_MISS turn=N reason=state_mismatch/... diff_count=N field=...` | **跨回合预测与实机不一致**（首要排查点） |
+| `STATE_DIFF index=N field=... expected={...} actual={...}` | 字段级差异（P[n]=能力表、hp=血量、卡片状态键等） |
+| `DEPLOY_REPLAN turn=N reason=card_missing/potion_missing/card_unplayable/...` | 部署漂移（附当前手牌状态键） |
+| `FULL_AUTO_PAUSED reason=consecutive_drift_replans` | 连续 3 次部署漂移后全自动暂停 |
+| `COMPLETE_ROUTE_RECALCULATION_WORSENED ... previous_projected_battle_hp_lost → current` | 重算后战损上升（`stopFullAutoOnWorseRecalculation` 会暂停） |
+| `SEARCH_REUSED from_turn=N turn=M validation=exact_state_text` | 路线跨回合复用成功（模拟正确的信号） |
+
+### 5.3 问题包分析
+
+求解器自带问题包：游戏内「设置 > 反馈 > 导出问题包」（桌面 `CombatSolver-BugReports`）或「上传问题包」。包内含完整路线、逐检查点状态、日志与一份自动分类（如 `预计战损 11 → 0` = 玩家手打更好）。**带问题包基本都能定位**；只有文字描述通常不够。
+
+### 5.4 判定：原版机制 vs 适配偏差
+
+1. **直通原则**：补丁只拦截本mod Entry，未命中即放行原实现——原版机制（怪物机器、力量加成、伤害管线）若出问题，先怀疑求解器/游戏侧，而不是适配层。
+2. **看 `STATE_DIFF` 的字段归属**：差异出现在本mod卡/能力/遗物字段 → 查配方；出现在原版内容字段（如原版怪力量） → 求解器侧。
+3. **对照真实卡实现**：把本mod卡源码与配方逐行比对（结算顺序、条件、目标、层数变化）；对能力核对钩子条件（TargetSlot/ActorSlot/Side/OwnerSlot）。
+
+### 5.5 常见症状 → 根因 → 修复
+
+| 症状 | 根因 | 修复 |
+| --- | --- | --- |
+| 「求解器暂未适配此内容性 Mod：X」 | `VanillaRootGate` 硬拒绝 | 补丁 1（Selee 感知门禁） |
+| `ArgumentOutOfRangeException: Unsupported CardKeyword value` | 自定义 [CustomEnum] 关键词越界 | 补丁 9（ToMask → None） |
+| 路线全是"直接结束"/「未找到生还路线」，日志一切正常 | 卡牌 Entry 前缀不匹配（BaseLib `PrefixIdPatch` 加 `SELEE-`）→ 配方全部未命中 | 用 `SeleeSim.EntryOf` 统一注册/查找（经验 24） |
+| 正常出牌但效果缺失 | 配方未注册/Effect 为空、能力未预注册 def | 检查注册表与 `PreRegisterReferencedPowers`（根修复日志） |
+| `DEPLOY_REPLAN reason=card_missing`「找不到计划中的手牌状态」 | 计划/实机卡牌状态键不一致：自定义关键词 token、升级后关键词变化（落英+ 保留） | 补丁 10（关键词 token 过滤）/ 补丁 12（UpgradeCard 同步） |
+| 「预测状态与实机不一致」暂停 + `STATE_DIFF` 缺能力/HP 偏差 | 能力钩子缺主体校验或结算错误（典型：AfterDamageReceived 缺 TargetSlot） | 补丁/配方修正（经验 25） |
+| 每回合都重搜 + 重算战损上升暂停 | 能力运行时变量进入 def 变量表 → 指纹每回合必不同 | 补丁 11（IsSemanticVar 排除 + `SeleePowerRuntimeVar`/Aux 桥接） |
+| 部署时找不到普通手牌（非状态键） | 升级改变关键词/费用未同步到 hot 卡 | 补丁 12；核对费用/关键词的 OnUpgrade |
+| 适配层未生效（无 `[Selee/SolverCompat] 安装成功`） | 求解器未加载/`VerifySeams` 版本不匹配 | 查 godot.log 缺失接口清单，更新补丁目标或升级兼容层 |
+| `stage=rootRepair exception=` | 根修复抛错（def 表结构变化） | 对照 HotPowerDef/HotCardDef 字段与字典类型，修 `HotRulesRepair` |
+
+### 5.6 实机验证手段
+
+- **读求解器路线（首选）**：Godot Explorer 遍历 `/root/Game/CombatSolverOverlay/Panel/Layout/ContentColumns/PrimaryColumn/ContentAndActions/Body` 下的 Label/RichTextLabel `text` —— 路线行直接显示求解器模拟的计划（如「X-10实验 → 选 急救训练、行如刀割」「夏花摇曳 → 选 防御+、坍缩攻击+ / 不选」「急救训练 ×2」），可验证配方是否被搜索看见、选牌分支是否生效。
+- **按钮坐标**：覆盖层为 CanvasLayer，按窗口像素布局但游戏视口 1920×1080 到物理窗口（如 2562×1440）有 1.3334 内容缩放：读控件 `get_screen_position()` + `size/2` 后 ×1.3334 得物理点击坐标；`@Button@N` 实例名每次重启变化，须动态遍历 `CombatActions` 子节点。按钮：全自动(76,635)+、冻结路线、执行本回合(356,635)+、重新计算(500,635)+（视口坐标，+为尺寸换算）。机器锁屏时合成输入被吞——直接改 `autoEnableFullAuto` 设置后重启。
+- **全自动对比**：开启全自动部署后，对比求解器「预计 X HP」与实际扣血；`SEARCH_REUSED validation=exact_state_text` 出现即跨回合模拟一致。
+- **console 搭场景**（`sts2-agent` + 控制台 HTTP）：`fight <ENCOUNTER_ID>`、`card <ID> [DECK|DRAW|DISCARD]`、`power <POWER_ID> <amount> <target>`、`energy/damage/block/godmode`。注意：**开局固有牌（Innate）才能进入初始搜索**；中途加牌需点「重新计算」按钮触发新搜索（或打到 plan_exhausted/回合边界）。
+- **注意 godmode 副作用**：会注入 STRENGTH/BUFFER/REGEN 999999999，战斗会被瞬间打穿——验证配方时优先用普通场次或只加血不改伤害。
+
+## 适配经验记录方法
+
+记录分三处，各司其职（避免重复）：
+
+1. **通用编码模式 → `docs/开发经验.md` 新增章节**：按 `kai-fa-jing-yan-ji-lu` skill 的流程（用户需求/实现方案/方案来源 三段式 + 封面目录条目）。已有条目：23（适配框架）、24（BaseLib Entry 前缀）、25（AfterDamageReceived 主体校验）。发现新的通用模式（新原语用法、新陷阱）时新增章节并更新目录编号。
+2. **求解器专属内容建模 → `docs/求解器适配记录.md`**：
+   - 完善/新增卡牌建模 → 更新 §6.1「完善建模的卡牌」表格（参照原版卡 / 建模方式 / 验证方式）；
+   - 架构、补丁清单、根因分析、维护注意事项 → 更新对应章节（§2/§3/§4/§7）；
+   - 求解器版本升级迁移 → 更新 §7 维护清单与 §2 架构表。
+3. **实机验证结论 → `docs/测试报告/{任务名}_{YYYY-MM-DD-HH-mm-ss}.md`**：按 `zi-dong-hua-ce-shi` skill 的模板（被测功能/用例表/流程/结果/根因分析）。求解器相关内容注明：路线行证据、世界线数、预测战损 vs 实际扣血。
+
+**何时记录**：发现新根因、新增/复用原语、新增近似（仅在无原版等价物时允许；必须写进 `SeleeCardRecipes.cs` 头部注释与适配记录 §6，近似必须低估价值）、求解器接口变化导致迁移、测试出现不一致并修复后。
+
+## 参考资料
+
+| 资料 | 路径 |
+| --- | --- |
+| 适配开发记录（架构/补丁/根因/维护） | `docs/求解器适配记录.md` |
+| 开发经验（23-25 条） | `docs/开发经验.md` |
+| 自动化测试报告 | `docs/测试报告/战斗路线求解器适配测试_*.md` |
+| 适配层代码 | `SeleeCode/SolverCompat/` |
+| 求解器源码（只读参考） | `%USERPROFILE%\Documents\sts_mods\CombatSolver\`（重点 `src/HotKernel/`、`src/Runtime/`） |
+| 原版卡牌参照实现 | `%USERPROFILE%\Documents\sts_mods\sts2_src\src\Core\Models\Cards\` |
+| 原版中文名检索 | `%USERPROFILE%\Documents\sts_mods\sts2_src\localization\zhs\cards.json` |
+| 求解器设置/日志 | `%APPDATA%\SlayTheSpire2\combat_solver_settings.json`、`%APPDATA%\SlayTheSpire2\logs\CombatSolver\` |
+| 卡牌开发 skill | `.opencode/skills/ka-pai-kai-fa/SKILL.md` |
+| 能力开发 skill | `.opencode/skills/neng-li-kai-fa/SKILL.md` |
+| 遗物开发 skill | `.opencode/skills/yi-wu-kai-fa/SKILL.md` |
+| 自动化测试 skill | `.opencode/skills/zi-dong-hua-ce-shi/SKILL.md` |
+| 经验记录 skill | `.opencode/skills/kai-fa-jing-yan-ji-lu/SKILL.md` |
+
+> 维护提示：求解器升级时先跑 `VerifySeams` 清单与 `docs/求解器适配记录.md` §7；所有原语签名以实际求解器源码为准，引用前先 grep 确认。

@@ -1,0 +1,453 @@
+using CombatSolver.HotKernel;
+using MegaCrit.Sts2.Core.Entities.Cards;
+using MegaCrit.Sts2.Core.Helpers;
+using MegaCrit.Sts2.Core.Models;
+
+namespace Selee.SeleeCode.SolverCompat;
+
+// ============================================================================
+// Delegate shapes used by the recipe registries.
+// ============================================================================
+
+/// <summary>Runs instead of vanilla bytecode for a Selee card's OnPlay sequence.</summary>
+internal delegate void SeleeCardEffect(
+    ref CombatHotState s,
+    ref HotColdSidecar? cold,
+    HotRules rules,
+    HotExecScratch scratch,
+    HotCardDef def,
+    int playIdx,
+    int targetEnemySlot,
+    int energySpent);
+
+/// <summary>Runs instead of the vanilla power hook switch for a Selee power.</summary>
+internal delegate void SeleePowerHook(
+    ref CombatHotState s,
+    ref HotColdSidecar? cold,
+    HotRules rules,
+    HotExecScratch scratch,
+    HotHookMask hook,
+    int powerIdx,
+    HotPowerDef def,
+    ref HotHookArgs args);
+
+/// <summary>Runs instead of the vanilla relic hook switch for a Selee relic.</summary>
+internal delegate void SeleeRelicHook(
+    ref CombatHotState s,
+    ref HotColdSidecar? cold,
+    HotRules rules,
+    HotExecScratch scratch,
+    HotHookMask hook,
+    byte activeRelicIdx,
+    HotRelicDef def,
+    ref HotHookArgs args);
+
+/// <summary>Dynamic TargetType resolution (e.g. XingRuDaoGe while GongMing).</summary>
+internal delegate TargetType SeleeTargetTypeResolver(in CombatHotState s, HotRules rules);
+
+/// <summary>Called after the played card reached its result pile (e.g. GanLinHuiXiang).</summary>
+internal delegate void SeleeResultPileAdjuster(
+    ref CombatHotState s,
+    ref HotColdSidecar? cold,
+    HotRules rules,
+    HotExecScratch scratch,
+    int playIdx);
+
+// ============================================================================
+// Shared simulation helpers for Selee's keyword mechanics (叠加 / 共鸣 / 星环).
+// ============================================================================
+
+/// <summary>
+/// Hot-state side of Selee's combat rules. Mirrors SeleeHook.cs + the keyword interactions of
+/// the real mod inside CombatSolver's pure-value CombatHotState.
+/// </summary>
+internal static class SeleeSim
+{
+    // Slot layout: 0 = player, 1 = Osty pet, 2 = Wuppy pet, 3+ = enemies.
+
+    /// <summary>Def id of a Selee (or vanilla) power entry in the current root, 0 when absent.</summary>
+    public static ushort PowerDefId(HotRules rules, Type powerType)
+    {
+        if (rules.PowerDefIdByEntry.TryGetValue(EntryOf(powerType), out ushort id))
+            return id;
+        return 0;
+    }
+
+    public static ushort VanillaPowerDefId(HotRules rules, CombatSolver.HotKernel.HotPowerId powerId)
+        => rules.GetPowerDefId(powerId);
+
+    /// <summary>
+    /// Entry string of a model type as BaseLib registers it: the root-namespace prefix
+    /// ("SELEE-") + Slugify(type.Name) — see BaseLib's PrefixIdPatch (ModelDb.GetEntry postfix).
+    /// All Selee models are ICustomModel, so the prefix always applies.
+    /// </summary>
+    public static string EntryOf(Type type)
+    {
+        string ns = type.Namespace ?? string.Empty;
+        int dot = ns.IndexOf('.');
+        string prefix = (dot < 0 ? ns : ns[..dot]).ToUpperInvariant() + "-";
+        return prefix + StringHelper.Slugify(type.Name);
+    }
+
+    /// <summary>Amount of a power (stacks) on a creature; 0 when the power is absent.</summary>
+    public static int PowerAmount(in CombatHotState s, HotRules rules, byte ownerSlot, Type powerType)
+    {
+        ushort defId = PowerDefId(rules, powerType);
+        return defId != 0 ? HotCombatEngine.GetPowerAmount(in s, ownerSlot, defId) : 0;
+    }
+
+    public static bool HasPower(in CombatHotState s, HotRules rules, byte ownerSlot, Type powerType)
+        => PowerAmount(in s, rules, ownerSlot, powerType) > 0;
+
+    public static int DieJiaStacks(in CombatHotState s, HotRules rules)
+        => PowerAmount(in s, rules, 0, typeof(Selee.SeleeCode.Powers.LiangZiDieJiaPower));
+
+    public static int DongNengStacks(in CombatHotState s, HotRules rules)
+        => PowerAmount(in s, rules, 0, typeof(Selee.SeleeCode.Powers.JianBingDongNengPower));
+
+    /// <summary>GongMing is active while 简并动能 (JianBingDongNeng) stacks are above zero.</summary>
+    public static bool GongMingActive(in CombatHotState s, HotRules rules)
+        => DongNengStacks(in s, rules) > 0;
+
+    /// <summary>XingHuanBaoFa burst is active while the power is present.</summary>
+    public static bool BaoFaActive(in CombatHotState s, HotRules rules)
+        => PowerAmount(in s, rules, 0, typeof(Selee.SeleeCode.Powers.XingHuanBaoFaPower)) > 0;
+
+    // ========================================================================
+    // Power application / modification
+    // ========================================================================
+
+    /// <summary>
+    /// Apply a Selee power by type. Returns the applied delta (vanilla stacking semantics).
+    /// Logs a warning when the power def is absent from the root (registration failure).
+    /// </summary>
+    public static int ApplySeleePower(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        byte ownerSlot,
+        Type powerType,
+        int amount,
+        bool isCardSource = true)
+    {
+        ushort defId = PowerDefId(rules, powerType);
+        if (defId == 0 || amount == 0)
+        {
+            if (amount != 0)
+                MainFile.Logger.Warn(
+                    $"[Selee/SolverCompat] ApplySeleePower 失败: {powerType.Name} 不在当前根的 PowerDefIdByEntry 中 " +
+                    $"(预注册缺失?) amount={amount} owner={ownerSlot}");
+            return 0;
+        }
+        int applied = HotCombatEngine.ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, ownerSlot, defId, amount, isCardSource);
+        if (MegaCrit.Sts2.Core.Nodes.NGame.IsMainThread())
+            MainFile.Logger.Info(
+                $"[Selee/SolverCompat] ApplySeleePower {powerType.Name} def={defId} amount={amount} owner={ownerSlot} -> applied={applied} powerCount={s.PowerCount}");
+        return applied;
+    }
+
+    /// <summary>Apply a vanilla power (Weak / Vulnerable / Vigor / Strength / EnergyNextTurn ...).</summary>
+    public static int ApplyVanillaPower(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        byte ownerSlot,
+        CombatSolver.HotKernel.HotPowerId powerId,
+        int amount,
+        bool isCardSource = true)
+    {
+        ushort defId = rules.GetPowerDefId(powerId);
+        if (defId == 0 || amount == 0)
+            return 0;
+        return HotCombatEngine.ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, ownerSlot, defId, amount, isCardSource);
+    }
+
+    public static void ApplyVanillaPowerToAllEnemies(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        CombatSolver.HotKernel.HotPowerId powerId,
+        int amount,
+        bool isCardSource = true)
+    {
+        if (amount == 0)
+            return;
+        HotCombatEngine.ApplyPowerToAllLivingEnemies(ref s, ref cold, rules, scratch, powerId, amount, isCardSource);
+    }
+
+    /// <summary>Change a power's stacks by delta (stacking/removal semantics like PowerCmd.ModifyAmount).</summary>
+    public static int ModifyPowerAmount(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        byte ownerSlot,
+        Type powerType,
+        int delta)
+    {
+        if (delta == 0)
+            return 0;
+        return ApplySeleePower(ref s, ref cold, rules, scratch, ownerSlot, powerType, delta, isCardSource: false);
+    }
+
+    /// <summary>Remove all stacks of a power from a creature.</summary>
+    public static void RemovePower(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        byte ownerSlot,
+        Type powerType)
+    {
+        ushort defId = PowerDefId(rules, powerType);
+        if (defId == 0)
+            return;
+        if (HotCombatEngine.FindPowerIndex(in s, ownerSlot, defId) < 0)
+            return;
+        HotCombatEngine.SetPowerAmount(ref s, rules, ownerSlot, defId, 0);
+    }
+
+    // ========================================================================
+    // ISeleeHook events: 叠加触发 (DieJia) and 共鸣触发 (GongMing)
+    // ========================================================================
+
+    /// <summary>
+    /// SeleeHook.AfterDieJiaTrigger: notify every listener (powers and cards implementing
+    /// ISeleeHook) in hook-listener order, then remove one LiangZiDieJia stack from the player.
+    /// </summary>
+    public static void DieJiaTrigger(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        int triggerCardIdx)
+    {
+        if (HotCombatEngine.IsOverOrEnding(in s) || scratch.NeedsChoice)
+            return;
+
+        bool fromAttack = triggerCardIdx >= 0 && triggerCardIdx < s.TotalCardCount;
+
+        // Listener order mirrors CombatState.IterateHookListeners: pets, enemies, player powers,
+        // then card listeners (DieWu) across all combat piles.
+        DispatchDieJiaListeners(ref s, ref cold, rules, scratch, triggerCardIdx, fromAttack);
+
+        // The triggering card itself removes one 叠加 stack afterwards.
+        int dieJiaIdx = PowerDefId(rules, typeof(Selee.SeleeCode.Powers.LiangZiDieJiaPower));
+        if (dieJiaIdx != 0)
+            HotCombatEngine.SetPowerAmount(ref s, rules, 0, (ushort)dieJiaIdx, Math.Max(0, DieJiaStacks(in s, rules) - 1));
+    }
+
+    private static void DispatchDieJiaListeners(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        int triggerCardIdx,
+        bool fromAttackCard)
+    {
+        for (int i = 0; i < s.PowerCount; i++)
+        {
+            if (scratch.NeedsChoice || HotCombatEngine.IsOverOrEnding(in s))
+                return;
+            if (s.Powers[i].Amount == 0)
+                continue;
+
+            ushort defId = s.Powers[i].PowerDefId;
+            if (defId == 0 || defId >= rules.Powers.Length)
+                continue;
+
+            SeleePowerRecipes.SeleePowerRecipe? recipe = SeleePowerRecipes.FindByEntry(rules.Powers[defId].Entry);
+            recipe?.OnDieJiaTrigger?.Invoke(ref s, ref cold, rules, scratch, i, defId, triggerCardIdx, fromAttackCard);
+        }
+
+        SeleeCardRecipes.OnDieJiaTriggerCards(ref s, ref cold, rules, scratch, triggerCardIdx);
+    }
+
+    /// <summary>
+    /// SeleeHook.AfterGongMingTrigger: notify listeners only (no stack cost). Fired by
+    /// JianBingDongNeng after a resonance attack, and directly by GongMing cards.
+    /// </summary>
+    public static void GongMingTrigger(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        int triggerCardIdx,
+        bool fromAttackCard)
+    {
+        if (HotCombatEngine.IsOverOrEnding(in s) || scratch.NeedsChoice)
+            return;
+
+        for (int i = 0; i < s.PowerCount; i++)
+        {
+            if (scratch.NeedsChoice || HotCombatEngine.IsOverOrEnding(in s))
+                return;
+            if (s.Powers[i].Amount == 0)
+                continue;
+
+            ushort defId = s.Powers[i].PowerDefId;
+            if (defId == 0 || defId >= rules.Powers.Length)
+                continue;
+
+            SeleePowerRecipes.SeleePowerRecipe? recipe = SeleePowerRecipes.FindByEntry(rules.Powers[defId].Entry);
+            recipe?.OnGongMingTrigger?.Invoke(ref s, ref cold, rules, scratch, i, defId, triggerCardIdx, fromAttackCard);
+        }
+
+        SeleeCardRecipes.OnGongMingTriggerCards(ref s, ref cold, rules, scratch, triggerCardIdx);
+    }
+
+    // ========================================================================
+    // Card value helpers
+    // ========================================================================
+
+    /// <summary>Canonical var of a power def by name (defaults, not per-instance state).</summary>
+    public static decimal PowerDefVar(HotPowerDef def, string name, decimal fallback)
+    {
+        string[] names = def.OrderedVarNames;
+        int lo = 0, hi = names.Length - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >> 1;
+            int cmp = string.CompareOrdinal(names[mid], name);
+            if (cmp == 0)
+                return def.DefaultVarValues[mid];
+            if (cmp < 0)
+                lo = mid + 1;
+            else
+                hi = mid - 1;
+        }
+        return fallback;
+    }
+
+    /// <summary>Last live index of a power on a creature (-1 when absent); used for instanced setup.</summary>
+    public static int FindLastPowerIndex(in CombatHotState s, byte ownerSlot, ushort defId)
+    {
+        int found = -1;
+        for (int i = 0; i < s.PowerCount; i++)
+        {
+            if (s.Powers[i].OwnerSlot == ownerSlot && s.Powers[i].PowerDefId == defId)
+                found = i;
+        }
+        return found;
+    }
+
+    public static bool IsPlayerSide(in CombatHotState s)
+        => s.CurrentSide == HotCombatSide.Player;
+
+    /// <summary>Damage of a card, honouring upgrade level (same source as vanilla ops).</summary>
+    public static int CardDamage(in HotCard card, HotCardDef def)
+        => def.GetDamage(card.UpgradeLevel, card.Var0Delta);
+
+    public static int CardBlock(in HotCard card, HotCardDef def)
+        => def.GetBlock(card.UpgradeLevel, card.Var1Delta);
+
+    public static int CardMagic(in HotCard card, HotCardDef def)
+        => def.GetMagic(card.UpgradeLevel);
+
+    /// <summary>CalculateDamageVar-style value: CalculationBase + Extra × multiplier (0/1 here).</summary>
+    public static int CalcDamage(in HotCard card, HotCardDef def, bool bonusActive)
+    {
+        decimal @base = HotCombatEngine.GetNamedVarDecimal(in card, def, "CalculationBase", CardDamage(in card, def));
+        decimal extra = HotCombatEngine.GetNamedVarDecimal(in card, def, "ExtraDamage", 0m);
+        return (int)Math.Clamp(Math.Floor(@base + (bonusActive ? extra : 0m)), int.MinValue, int.MaxValue);
+    }
+
+    /// <summary>Free-form base + extra lookup for cards mixing multiple conditional values.</summary>
+    public static int BasePlusExtra(in HotCard card, HotCardDef def, string baseName, string extraName, bool bonusActive, int fallback)
+    {
+        int @base = HotCombatEngine.GetNamedVarInt(in card, def, baseName, fallback);
+        int extra = HotCombatEngine.GetNamedVarInt(in card, def, extraName, 0);
+        return bonusActive ? @base + extra : @base;
+    }
+
+    public static int VarInt(in HotCard card, HotCardDef def, string name, int fallback)
+        => HotCombatEngine.GetNamedVarInt(in card, def, name, fallback);
+
+    // ========================================================================
+    // Upgrade keyword deltas
+    // ========================================================================
+
+    private static readonly Dictionary<string, (HotCardKeywordMask Added, HotCardKeywordMask Removed)> UpgradeKeywordDeltaByEntry =
+        new(StringComparer.Ordinal);
+
+    private static bool _upgradeKeywordDeltasPrepared;
+
+    /// <summary>
+    /// Precomputes the OnUpgrade keyword delta for every registered Selee card on the main thread
+    /// (root capture). The search runs on worker threads, so <see cref="ModelDb"/> / mutable model
+    /// access must never happen lazily inside <see cref="ApplyEntryUpgradeKeywords"/>.
+    /// </summary>
+    public static void PrepareUpgradeKeywordDeltas()
+    {
+        if (_upgradeKeywordDeltasPrepared)
+            return;
+        _upgradeKeywordDeltasPrepared = true;
+
+        foreach (Type cardType in SeleeCardRecipes.AllCardTypes())
+        {
+            string entry = EntryOf(cardType);
+            if (!UpgradeKeywordDeltaByEntry.ContainsKey(entry))
+                UpgradeKeywordDeltaByEntry[entry] = ComputeUpgradeKeywordDelta(cardType, entry);
+        }
+    }
+
+    /// <summary>
+    /// Applies the keyword changes a Selee card's <c>OnUpgrade()</c> performs (e.g. LuoYing gains
+    /// Retain) to a card the solver upgrades mid-combat. The solver's generic
+    /// <c>HotCombatEngine.ApplyUpgradeKeywords</c> only knows vanilla <c>HotCustomCardId</c>s, so
+    /// without this an upgraded mod card keeps its base keyword mask: its hot state key never matches
+    /// the live card (deployment cannot find it) and end-of-turn retain handling diverges.
+    /// </summary>
+    public static void ApplyEntryUpgradeKeywords(ref HotCard card, string entry)
+    {
+        if (entry.Length == 0 || !entry.StartsWith("SELEE-", StringComparison.Ordinal))
+            return;
+
+        if (!UpgradeKeywordDeltaByEntry.TryGetValue(entry, out (HotCardKeywordMask Added, HotCardKeywordMask Removed) delta))
+            return;
+
+        if (delta.Added == HotCardKeywordMask.None && delta.Removed == HotCardKeywordMask.None)
+            return;
+
+        card.LocalKeywordsMask = (card.LocalKeywordsMask | delta.Added) & ~delta.Removed;
+    }
+
+    private static (HotCardKeywordMask Added, HotCardKeywordMask Removed) ComputeUpgradeKeywordDelta(Type cardType, string entry)
+    {
+        try
+        {
+            CardModel? canonical = ModelDb.GetByIdOrNull<CardModel>(ModelDb.GetId(cardType));
+            if (canonical == null || !canonical.IsCanonical || canonical.MaxUpgradeLevel <= 0)
+                return (HotCardKeywordMask.None, HotCardKeywordMask.None);
+
+            HotCardKeywordMask baseMask = HotKeywords.FromEnumerable(
+                canonical.GetKeywordsWithSources(KeywordSources.Local));
+
+            CardModel upgraded = canonical.ToMutable();
+            upgraded.UpgradeInternal();
+            HotCardKeywordMask upgradedMask = HotKeywords.FromEnumerable(
+                upgraded.GetKeywordsWithSources(KeywordSources.Local));
+
+            return (upgradedMask & ~baseMask, baseMask & ~upgradedMask);
+        }
+        catch (Exception ex)
+        {
+            MainFile.Logger.Warn($"[Selee/SolverCompat] 升级关键词计算失败 entry={entry}: {ex.Message}");
+            return (HotCardKeywordMask.None, HotCardKeywordMask.None);
+        }
+    }
+}
+
+/// <summary>Delegate for power recipes reacting to SeleeHook events.</summary>
+internal delegate void SeleePowerEvent(
+    ref CombatHotState s,
+    ref HotColdSidecar? cold,
+    HotRules rules,
+    HotExecScratch scratch,
+    int powerIdx,
+    ushort powerDefId,
+    int triggerCardIdx,
+    bool fromAttackCard);

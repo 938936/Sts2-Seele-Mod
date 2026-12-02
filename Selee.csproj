@@ -31,6 +31,61 @@
         <Publicize Include="sts2" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false"/>
     </ItemGroup>
 
+    <!-- ============================================================
+         CombatSolver (战斗路线求解器) compatibility layer.
+         The reference is only added when the solver mod DLL is found
+         at build time; the whole SolverCompat source tree is compiled
+         out otherwise.
+
+         Search order (first hit wins):
+           1. <project> or /p:CombatSolverDllPath=... explicit override
+           2. local mods folder, manual install:
+                <mods>/求解器v1.0.6/CombatSolver.dll
+                <mods>/CombatSolver/CombatSolver.dll
+           3. Steam Workshop content (id 2868840 = STS2):
+                <steamapps>/workshop/content/2868840/<publishedId>/CombatSolver.dll
+              resolved from both $(SteamLibraryPath) and $(Sts2Path)/..
+              (a multi-library Steam install can keep the game and the
+              workshop content on different drives).
+         ============================================================ -->
+    <PropertyGroup>
+        <CombatSolverWorkshopContentDir Condition="'$(CombatSolverWorkshopContentDir)' == ''">$(SteamLibraryPath)/workshop/content/2868840</CombatSolverWorkshopContentDir>
+        <CombatSolverWorkshopContentDirFallback Condition="'$(CombatSolverWorkshopContentDirFallback)' == ''">$(Sts2Path)/../workshop/content/2868840</CombatSolverWorkshopContentDirFallback>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- 1. Explicit override (project property, local.props or /p:CombatSolverDllPath=...) -->
+        <_CombatSolverExplicit Include="$(CombatSolverDllPath)" Condition="'$(CombatSolverDllPath)' != ''"/>
+        <!-- 2. Local mods folder (manual install) -->
+        <_CombatSolverLocal Include="$(ModsPath)求解器v1.0.6\CombatSolver.dll"
+                            Condition="'@(_CombatSolverExplicit)' == '' and Exists('$(ModsPath)求解器v1.0.6\CombatSolver.dll')"/>
+        <_CombatSolverLocal Include="$(ModsPath)CombatSolver\CombatSolver.dll"
+                            Condition="'@(_CombatSolverExplicit)' == '' and '@(_CombatSolverLocal)' == '' and Exists('$(ModsPath)CombatSolver\CombatSolver.dll')"/>
+        <!-- 3. Steam Workshop (published-item folders are <id>/, so glob one level) -->
+        <_CombatSolverWorkshop Include="$(CombatSolverWorkshopContentDir)\*\CombatSolver.dll"
+                               Condition="'@(_CombatSolverExplicit)' == '' and '@(_CombatSolverLocal)' == ''"/>
+        <_CombatSolverWorkshop Include="$(CombatSolverWorkshopContentDirFallback)\*\CombatSolver.dll"
+                               Condition="'@(_CombatSolverExplicit)' == '' and '@(_CombatSolverLocal)' == '' and '@(_CombatSolverWorkshop)' == ''"/>
+    </ItemGroup>
+    <ItemGroup Condition="'@(_CombatSolverExplicit)' != ''">
+        <CombatSolverAssembly Include="@(_CombatSolverExplicit)"/>
+    </ItemGroup>
+    <ItemGroup Condition="'@(_CombatSolverExplicit)' == '' and '@(_CombatSolverLocal)' != ''">
+        <CombatSolverAssembly Include="@(_CombatSolverLocal)"/>
+    </ItemGroup>
+    <ItemGroup Condition="'@(_CombatSolverExplicit)' == '' and '@(_CombatSolverLocal)' == ''">
+        <CombatSolverAssembly Include="@(_CombatSolverWorkshop)"/>
+    </ItemGroup>
+    <ItemGroup Condition="'@(CombatSolverAssembly)' != ''">
+        <Reference Include="CombatSolver">
+            <HintPath>@(CombatSolverAssembly)</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Publicize Include="CombatSolver" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false"/>
+    </ItemGroup>
+    <ItemGroup Condition="'@(CombatSolverAssembly)' == ''">
+        <Compile Remove="SeleeCode\SolverCompat\**"/>
+    </ItemGroup>
+
     <ItemGroup>
         <PackageReference Include="Alchyr.Sts2.BaseLib" Version="*" PrivateAssets="All"/>
         <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="All"/>
@@ -72,6 +127,19 @@
       <Content Include="README.md" />
       <Content Include="更新日志\更新日志.md" />
     </ItemGroup>
+
+    <ItemGroup>
+      <Folder Include="docs\测试报告\" />
+    </ItemGroup>
+
+    <Target Name="ReportCombatSolverCompat" BeforeTargets="BeforeCompile">
+        <Message Importance="high"
+                 Condition="'@(CombatSolverAssembly)' != ''"
+                 Text="CombatSolver compat enabled: @(CombatSolverAssembly)"/>
+        <Message Importance="high"
+                 Condition="'@(CombatSolverAssembly)' == ''"
+                 Text="CombatSolver compat disabled: CombatSolver.dll not found in '$(ModsPath)求解器v1.0.6', '$(ModsPath)CombatSolver' or '$(CombatSolverWorkshopContentDir)/*'. The SolverCompat source tree is compiled out."/>
+    </Target>
 
     <Target Name="CheckDependencyPaths">
         <Error
