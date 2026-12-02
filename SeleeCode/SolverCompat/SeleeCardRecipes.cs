@@ -607,14 +607,29 @@ internal static class SeleeCardRecipes
             {
                 int yuhePer = SeleeSim.VarInt(in s.Cards[playIdx], def, "YuHePower", 2);
 
-                // Exhaust every non-Attack card currently in hand (back-to-front to keep indices valid).
+                // Exhaust every non-Attack card currently in hand, in exact live hand order
+                // (RuXiYuJingRunBuChuo.cs:26-34 iterates PileType.Hand.GetPile(Owner).Cards and calls
+                // CardCmd.Exhaust one by one, so the Exhaust pile receives the cards front-to-back).
+                // Walking the hand forwards and NOT advancing the index after each removal keeps the
+                // same order; the previous back-to-front walk reversed the Exhaust pile contents and
+                // broke the cross-turn continuation fingerprint (STATE_DIFF field=X[1..4]).
                 int exhausted = 0;
-                for (int i = s.HandCount - 1; i >= 0; i--)
+                for (int i = 0; i < s.HandCount; )
                 {
                     ushort cid = s.Cards[i].CardDefId;
                     if (cid == 0 || cid >= rules.Cards.Length || rules.Cards[cid].Type == CardType.Attack)
+                    {
+                        i++;
                         continue;
+                    }
+
+                    int handBefore = s.HandCount;
                     HotCombatEngine.ExhaustCard(ref s, ref cold, rules, scratch, i, causedByEthereal: false);
+                    if (s.HandCount >= handBefore)
+                    {
+                        // Exhaust vetoed (combat already ending) — nothing more will leave the hand.
+                        break;
+                    }
                     exhausted++;
                 }
 

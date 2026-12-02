@@ -187,6 +187,100 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 
 求解器自带问题包：游戏内「设置 > 反馈 > 导出问题包」（桌面 `CombatSolver-BugReports`）或「上传问题包」。包内含完整路线、逐检查点状态、日志与一份自动分类（如 `预计战损 11 → 0` = 玩家手打更好）。**带问题包基本都能定位**；只有文字描述通常不够。
 
+#### 5.3.1 包结构
+
+目录名 `CombatSolver-<solverVersion>-<ENCOUNTER_ID>-<reportId>`（`report.json.reportId` 前 32 位）。一份完整包的稳定结构：
+
+```
+CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
+├── README.txt              导出说明（归档语义：每场只留最近 6 个检查点、不含 Godot 全局日志）
+├── report.json             身份 + 筛选元数据：modVersion/gameVersion、遭遇/角色/ascension/floor、
+│                           controlMode（solver_only | manual_plus_solver）、classification 计数与 issues
+├── diagnostics/
+│   ├── release_info.json   游戏 commit / version / branch / main_assembly_hash（对齐游戏版本）
+│   ├── environment.json    OS / .NET / **loadedAssemblies 清单**（确认 CombatSolver、BaseLib、Selee 各自版本）
+│   ├── settings.json       导出瞬间的求解器设置快照
+│   ├── combat-state.json   导出瞬间的实机战斗状态：round/side、`exactContinuationState`（= ContinuationStamp
+│   │                       StateText 全文）、`readableDiagnostic`（人类可读的 HAND/DRAW/DISCARD/EXHAUST/ENEMY 清单）
+│   ├── current-route.txt   当前路线文本（= 覆盖层显示内容，首行是 RESULT 全指标：final_hp/projected_battle_hp_lost/…）
+│   ├── replan-audit.txt    第 1 行 `searches=… reused=… <各 replan cause>=…`，
+│   │                       第 2 行起是 `last_state_differences=` 的字段级明细
+│   └── logs/
+│       ├── index.json        日志分片范围/字节数/是否截断/写盘错误（先看这里判断日志是否完整）
+│       ├── history.json      最近若干场战斗的摘要（更早的场次只留摘要，不含明细）
+│       ├── combat/000.jsonl  ★ 本场战斗逐事件日志，一行一条，**分析主战场**
+│       └── process/000.jsonl 进程级日志（INIT/设置加载/COMBAT_LOG_BEGIN|END/预热）
+└── replay/
+    ├── manifest.json       采集清单：checkpointLimitPerCombat、artifactId、diagnosticOnly、captureErrors
+    ├── checkpoint.json     检查点索引 + 每个检查点的 effectivePolicy（药水/遗物/成长预算等）快照
+    └── current/
+        ├── session.json         会话元数据：controlMode、lastSolverDeployedTurn、各类 artifact 字节数
+        ├── last-route.txt       同 diagnostics/current-route.txt
+        ├── replan-audit.txt     同 diagnostics/replan-audit.txt
+        ├── checkpoints/NNNNNN-<label>.json  ★ 每检查点：round/playerTurn、`exactContinuationState`、
+        │                                    `readableDiagnostic`、runRng、players、settings
+        ├── replay-state/NNNNNN-*.json      ★ 完整 CombatHotState 快照（含 history[] / route / resultSummary）
+        ├── native-state/NNNNNN-*.bin       原生 NetFullCombatState 二进制（求解器侧独立对账用）
+        ├── run-state/NNNNNN-*.save         该检查点的跑局存档
+        ├── pre-combat/in-memory-current_run.save  战前内存跑局快照
+        └── recording/{origin.json, origin.save, events.jsonl}
+                                           战前原点存档 + **已记录的每个原生动作**
+                                           （events.jsonl 每行 `Kind=GameAction` + `Description`
+                                            如 `PlayCardAction card: CARD.SELEE-RU_XI_YU_JING_RUN_BU_CHUO (55460202) index: 12`）
+```
+
+**检查点 label** 常见值：`combat_start`、`search_request_AutoTurnStart`、`search_reused`、`export_clicked`。**只保留最近 6 个**（`manifest.checkpointLimitPerCombat`），早期回合的完整状态可能已被覆盖。
+
+#### 5.3.2 分析流程（按此顺序，5 分钟定位）
+
+1. **`report.json`**：确认 `modVersion`/`gameVersion`/`encounterId`/`controlMode`。`controlMode=manual_plus_solver` 表示本场曾手操 → 后续偏差可能是手动干扰（`ReplanCause.ManualDivergence`），不是适配 bug。
+2. **`replan-audit.txt` 第 1 行速览**：`reused=N` 与 `=M` 各 replan cause。判断是「预测量 vs 实机不一致」（state_mismatch / continuation_missing）、「部署漂移」（deployment_drift）还是「计划打完」（plan_exhausted）。有 `last_state_differences=field=...` 就直接跳到第 4 步。
+3. **`combat-state.json` → `readableDiagnostic`**：一眼拿到导出瞬间实机的 HAND/DRAW/DISCARD/EXHAUST/ENEMY/PLAYER 全量清单（含能力层数）。**这是"实机到底什么样"的最快来源**，比解析 `exactContinuationState` 高效得多。
+4. **`diagnostics/logs/combat/000.jsonl`** 按标记检索（见 §5.2 表格）。优先顺序：
+   - `SEARCH_REUSE_MISS` + 紧随其后的 `STATE_DIFF` → 一致性问题第一现场（含 `expected`/`actual` 全文）；
+   - `DEPLOY_REPLAN` → 部署漂移（附当前手牌状态键）；
+   - `ACTION turn=N kind=PlayCard card_id=...` → **求解器计划并执行的逐动作序列**（判断是"计划就错"还是"执行漂移"）；
+   - `TURN_OUTCOME turn=N hp_lost=...` → 每回合实际扣血（对比 `RESULT` 里的 `projected_battle_hp_lost`）；
+   - `COMBAT_ROOT_CAPTURE` / `START round=N` → 每次搜索的根快照（`cards=`/`powers=` 规模 + HAND/DRAW/EXHAUST 全文）。
+5. **定位"第一次出现差异的回合"**：找出最后一条 `SEARCH_REUSED ... validation=exact_state_text` 成功回合 T，则差异发生在 **T → T+1** 之间（本次案例：T=3 成功、T=4 MISS → 差异由第 3 回合的动作产生）。把 `ACTION turn=T` 的动作列表与对应卡牌源码逐条比对。
+6. **字段归属判定（§5.4）+ 源码对照**：本mod内容字段 → 查配方；原版内容字段 → 求解器侧。修完按 §5.6 复测。
+
+**若 `replan-audit.txt` 没有明细**（例如只有计数、或报告被重建）：直接从 `checkpoints/` 里挑相邻两个 `search_request_AutoTurnStart` 检查点，diff 它们的 `exactContinuationState` —— 该字段就是 `ContinuationStamp.StateText` 原文，等价于 `STATE_DIFF` 的输入。
+
+#### 5.3.3 `STATE_DIFF` 字段名速查
+
+`ContinuationStamp` 语法：`turn=…;hp=…;…;H=…;D=…;C=…;X=…;P=…;R=…`（字段间 `;`，牌堆项间 `,`，卡牌键内部用 `|` 与 `[]` 嵌套）。`field=X[3]` 表示「第 X 字段的第 4 项」。
+
+| 字段 | 含义                        | 备注 |
+| --- |---------------------------| --- |
+| `turn` `hp` `max_hp` `block` `energy` `stars` `gold` | 玩家标量                      | 最容易读出"哪回合开始不一致" |
+| `osty` `pets` | 奥斯提 / 宠物                  | `combat_id/hp/max_hp` |
+| `E<n>` | 敌人 n                      | 子字段 `combat_id/monster/slot/hp/max_hp/block/move`（求解器会自动拆成 `E0.hp` 之类） |
+| `AI<n>` `MS<n>` | 敌人 AI 序列 / 怪物状态           | 怪物机器偏差看这里 |
+| **`H` `D` `C` `X`** | **手牌 / 抽牌堆 / 弃牌堆 / 消耗堆**  | **★ 有序序列**——顺序不同也算不一致 |
+| `P` | 能力表                       | `owner:ENTRY=Amount/vars[...]`，按 Creature 顺序 |
+| `Y` `FlameHp` `AttackStarts` `O` `potions` | 特定机制（愚者/最亮火焰/攻击计数/充能球/药水） | — |
+| `relicCounters` `mirrorRelics` | 遗物计数器 / 追踪遗物              | — |
+| `melodies` `showOff` `arrows` `impaled` `fool_powers` | 愚者相关机制                    | — |
+| `R` `non_combat_generation` | RNG 流状态                   | 每次洗牌/随机选择都会变 |
+| `max_hand_size` `combat_rules` | 规则                        | — |
+
+**判读口诀（牌堆字段 `H/D/C/X`）**：
+
+- `expected_count != actual_count` → **内容/数量**问题（多抽/少抽/多消耗）。
+- `expected_count == actual_count` 但多项不同 → 先做**多重集比较**（把两侧项排序后比较）。排序后相同 = **纯顺序问题**（本次「如细雨」案例：批量搬运顺序反了）；排序后不同 = 内容问题。
+- 卡牌状态键 `+N/False:cost/…[vars]/keywords=[…]`：`+N` 是升级次数，变量段是 `Damage=/Block=/…`，自定义关键词会被补丁 10 过滤成 `baselib=-`。
+
+#### 5.3.4 陷阱
+
+- **不要只看 `report.json.classification`**：本次包里 `classification.stateMismatchReplans=0`、`issues=[]`、`replan-audit` 第 1 行也是 `state_mismatch=0`，但日志里**确实存在** `SEARCH_REUSE_MISS turn=4 reason=state_mismatch`，且 `replan-audit` 第 2 行有 4 条 `STATE_DIFF` 明细。计数是求解器内部累加值，手动重算/会话重建会重置部分计数器 → **判定"发生了什么"必须以 jsonl 事件为准**，计数只当参考。
+- **`combat/000.jsonl` 一行是一条记录**，但 `Message` 字段内部含 `\r\n` 多行块（`START`/`PLAYER`/`HAND`/`DRAW`/…）。直接 `Select-String` 会看到被"折行"的假象，值也是转义后的；**先 `ConvertFrom-Json` 再取 `.Message`** 才准确。推荐用一条 PowerShell 一次性铺平：`Get-Content $f | %{ $j=$_|ConvertFrom-Json; $j.Time.ToString()+" ["+$j.Level+"] "+$j.Message }`。
+- **中文卡名在 jsonl 里可能是乱码**（编码），一律以 `card_id`（Entry，如 `SELEE-RU_XI_YU_JING_RUN_BU_CHUO`）为准。
+- **`ACTION turn=N` 是计划路线，不是已发生的动作**：`RESULT` 之后紧跟的整段 `TURN_OUTCOME`/`ACTION` 是把推算出的完整路线打印出来。要判断"实机真打了什么"，看 `DEPLOY_ACTION`/`DEPLOY_STATE`（含手牌/抽牌/弃牌/消耗/能量快照）。
+- **日志可能被截断**：先看 `diagnostics/logs/index.json` 的 `combat.recordingError`/`lastError`、`current.error`、`detailScope`（`current_or_most_recent_combat`）与 `previousCombatScope`（`summary_only`）—— 更早的战斗只有摘要，别去 `000.jsonl` 里找。
+- **`native-state/*.bin` 不用解析**：它是原生 `NetFullCombatState` 序列化，供求解器侧复现；模组侧对账用 `replay-state/*.json`（纯 JSON 的 `CombatHotState`）已经足够。
+- **`replay/` 与 `diagnostics/` 的 route/audit 是同一份内容的两个副本**，任选其一即可。
+
 ### 5.4 判定：原版机制 vs 适配偏差
 
 1. **直通原则**：补丁只拦截本mod Entry，未命中即放行原实现——原版机制（怪物机器、力量加成、伤害管线）若出问题，先怀疑求解器/游戏侧，而不是适配层。
