@@ -1052,14 +1052,23 @@ internal static class SeleeCardRecipes
                 if (intendsAttack)
                     ApplySelf(ref s, ref cold, rules, scratch, typeof(YuHePower), yuhe);
 
-                if (targetEnemySlot >= 0 && targetEnemySlot < s.EnemyCount)
+                // ZhuaBuYaYa.cs:32-38：愈合与力量削减都在"目标意图攻击"分支内，不攻击时什么都不做。
+                if (intendsAttack && targetEnemySlot >= 0 && targetEnemySlot < s.EnemyCount)
                 {
                     byte targetSlot = (byte)(3 + targetEnemySlot);
-                    ApplyVanilla(ref s, ref cold, rules, scratch, targetSlot, HotPowerId.StrengthPower, -strengthLoss);
+                    // ZhuaBuYaYaPower 在实机是 BaseLib 的 CustomTemporaryPowerModel（InvertInternalPowerAmount）：
+                    // PowerCmd.Apply 先结算 Artifact（ModifyPowerAmountReceived），被零化后才走 BeforeApplied，
+                    // 而 -Strength 正发生在 BeforeApplied 里 → Artifact 挡下时力量损失也必须一起跳过。
+                    // 因此这里必须"先应用临时力量壳、成功后再扣力量"，绝不能反过来：
+                    // 反序会让一次 抓步鸭鸭 消耗两层 Artifact，把本应被 Artifact 吸收的后续 debuff
+                    // （如 落英 的量子探索）放进来，导致后续回合敌人伤害被低估（预测格挡偏高）。
                     int applied = ApplyToEnemy(ref s, ref cold, rules, scratch, targetEnemySlot, typeof(ZhuaBuYaYaPower), strengthLoss);
+                    if (applied <= 0)
+                        return;
+                    ApplyVanilla(ref s, ref cold, rules, scratch, targetSlot, HotPowerId.StrengthPower, -strengthLoss);
                     int idx = SeleeSim.FindLastPowerIndex(in s, targetSlot, SeleeSim.PowerDefId(rules, typeof(ZhuaBuYaYaPower)));
-                    if (idx >= 0 && applied > 0)
-                        s.Powers[idx].Aux0 = strengthLoss;
+                    if (idx >= 0)
+                        s.Powers[idx].Aux0 = s.Powers[idx].Amount; // 累计的临时力量，敌人回合结束时一次性归还
                 }
             },
         });

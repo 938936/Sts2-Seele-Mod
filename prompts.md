@@ -1,5 +1,8 @@
 使用opencode开发的提示词记录
 
+在战斗路线求解器模拟时出现状态不一致,重算战损增加问题,请进行定位并尝试修复
+问题包地址:C:\Users\joyce\Desktop\CombatSolver-BugReports\CombatSolver-1.0.6-AEONGLASS_BOSS-44daf82fbc31487cbda21b7ac8b7907b
+
 在战斗路线求解器模拟时出现打出卡牌"如细雨，静润不辍"打出后，下回合出现状态不一致导致重算的问题，请进行问题定位并尝试修复。
 问题包地址:C:\Users\joyce\Desktop\CombatSolver-BugReports\CombatSolver-1.0.6-TERROR_EEL_ELITE-14393b21d23d47d589ee07ba09ef551d
 
