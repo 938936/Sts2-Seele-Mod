@@ -50,7 +50,17 @@ Selee/                  # Godot resources (excluded from C# compilation)
 
 docs/
   开发经验.md            # Hard-won implementation notes (read before implementing unknown effects)
+  求解器适配记录.md      # CombatSolver adaptation: architecture, patch list, recipes, root causes
+  测试报告/              # Automated in-game test reports
 ```
+
+## Solver Compatibility
+
+Optional adaptation layer for the CombatSolver mod (never required at runtime).
+
+- `SeleeCode/SolverCompat/` — bootstrap in `Selee.dll`; detects the solver and loads the satellite
+- `SolverCompat/` — satellite project `Selee.SolverCompat.dll`: gates, Harmony patches, card/power/relic recipes
+- `docs/求解器适配记录.md` — authoritative notes: seam list, modeling rules, troubleshooting (read before touching this layer)
 
 ## Key Conventions
 
@@ -72,4 +82,5 @@ docs/
 - Game source (read-only): `%USERPROFILE%\Documents\sts_mods\sts2_src\src\Core\Models\` — reference for how vanilla cards/powers/relics work
 - Game localization: `%USERPROFILE%\Documents\sts_mods\sts2_src\localization\zhs\` — find vanilla entity names by description
 - BaseLib source: `%USERPROFILE%\Documents\sts_mods\sts2_lib\BaseLib-StS2\` — mod API implementations
+- CombatSolver source (read-only): `%USERPROFILE%\Documents\sts_mods\CombatSolver\src\` — key dirs `HotKernel/` (import, sim, rules) and `Runtime/`; solver logs `%APPDATA%\SlayTheSpire2\logs\CombatSolver\`
 - When implementing unknown effects: check `docs/开发经验.md` first, then vanilla code
