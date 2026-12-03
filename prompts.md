@@ -1,5 +1,7 @@
 使用opencode开发的提示词记录
 
+在未安装战斗路线求解器时该模组进入游戏会报错，或者存在战斗路线求解器但游戏内未启用会报错，请分析原因并解决。
+
 在战斗路线求解器模拟时出现状态不一致,重算战损增加问题,请进行定位并尝试修复
 问题包地址:C:\Users\joyce\Desktop\CombatSolver-BugReports\CombatSolver-1.0.6-AEONGLASS_BOSS-44daf82fbc31487cbda21b7ac8b7907b
 

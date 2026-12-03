@@ -1,0 +1,67 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!--
+      Optional CombatSolver (战斗路线求解器) compatibility layer.
+
+      This project is built only when Selee.csproj found CombatSolver.dll at build time (see the
+      BuildSolverCompat target there) and is shipped next to Selee.dll as
+      Selee.SolverCompat.dll. It references CombatSolver, so it must never be loaded while the
+      solver is absent: Selee.SolverCompatBootstrap loads it at runtime only after the solver
+      assembly is loaded. Selee.dll itself has no solver reference, which keeps the main mod
+      loadable when the solver is not installed / disabled.
+
+      Inputs supplied by the parent build:
+        $(SeleeDllPath)          absolute path to the freshly built Selee.dll
+        $(CombatSolverDllPath)   absolute path to CombatSolver.dll
+    -->
+    <Import Project="..\Sts2PathDiscovery.props"/>
+    <PropertyGroup>
+        <TargetFramework>net9.0</TargetFramework>
+        <ImplicitUsings>true</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <AssemblyName>Selee.SolverCompat</AssemblyName>
+        <RootNamespace>Selee.SeleeCode.SolverCompat</RootNamespace>
+        <NoWarn>$(NoWarn);MSB3270;CS0436</NoWarn>
+        <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+        <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    </PropertyGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)')">
+        <Reference Include="0Harmony">
+            <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="sts2">
+            <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="GodotSharp">
+            <HintPath>$(Sts2DataDir)/GodotSharp.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(SeleeDllPath)' != '' and Exists('$(SeleeDllPath)')">
+        <Reference Include="Selee">
+            <HintPath>$(SeleeDllPath)</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(CombatSolverDllPath)' != '' and Exists('$(CombatSolverDllPath)')">
+        <Reference Include="CombatSolver">
+            <HintPath>$(CombatSolverDllPath)</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Publicize Include="CombatSolver" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <Publicize Include="sts2" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Alchyr.Sts2.BaseLib" Version="*" PrivateAssets="All"/>
+        <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="All"/>
+    </ItemGroup>
+</Project>

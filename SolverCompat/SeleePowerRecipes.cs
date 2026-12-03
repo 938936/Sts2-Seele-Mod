@@ -15,10 +15,22 @@ internal static class SeleePowerRecipes
     internal sealed class SeleePowerRecipe
     {
         public required Type PowerType;
-        public HotHookMask HookMask;
+
+        // HotHookMask is a CombatSolver value type. A *field* of that type is resolved eagerly
+        // whenever this class is loaded (value-type fields are needed for layout), which also
+        // happens when the solver is absent (the game's mod loader calls Assembly.GetTypes()).
+        // Property signatures are resolved lazily, so the mask is stored as its underlying type
+        // and the public surface still speaks HotHookMask.
+        private ulong _hookMask;
+        public HotHookMask HookMask
+        {
+            get => (HotHookMask)_hookMask;
+            set => _hookMask = (ulong)value;
+        }
+
         public bool CanHealPlayer;
         public short SetupWeight;
-        public SeleePowerHook? Hook;
+        public SeleePowerHook<HotHookArgs>? Hook;
         public SeleePowerEvent? OnDieJiaTrigger;
         public SeleePowerEvent? OnGongMingTrigger;
     }

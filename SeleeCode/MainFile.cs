@@ -22,12 +22,9 @@ public partial class MainFile : Node
 
         harmony.PatchAll();
 
-        // CombatSolver compat layer (compiled in only when the solver DLL was
-        // present at build time; no-ops when the solver mod is not loaded).
-        OnSolverCompatReady();
+        // CombatSolver compat layer: a no-op unless the solver mod is installed and enabled.
+        // The solver-specific code lives in the optional Selee.SolverCompat.dll (see
+        // SolverCompat/SolverCompatBootstrap.cs for why it is a separate assembly).
+        SolverCompat.SolverCompatBootstrap.TryInstall();
     }
-
-    // Implemented in SolverCompat/SolverCompatBootstrap.cs when building with
-    // the CombatSolver reference; otherwise the call is compiled out.
-    static partial void OnSolverCompatReady();
 }

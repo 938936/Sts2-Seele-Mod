@@ -17,7 +17,9 @@ namespace Selee.SeleeCode.SolverCompat;
 internal static class SolverCompatGate
 {
     private static readonly Assembly VanillaAssembly = typeof(AbstractModel).Assembly;
-    private static readonly Assembly SeleeAssembly = typeof(SolverCompatGate).Assembly;
+    // The compat layer now lives in its own assembly, so "Selee content" must be identified by the
+    // main mod assembly, not by the assembly this file is compiled into.
+    private static readonly Assembly SeleeAssembly = typeof(MainFile).Assembly;
     private static readonly Assembly? BaseLibAssembly = typeof(BaseLib.Abstracts.CustomCardModel).Assembly;
 
     /// <summary>Set when the last validation saw Selee content (used by the Rust-kernel gate patch).</summary>

@@ -20,8 +20,25 @@ internal delegate void SeleeCardEffect(
     int targetEnemySlot,
     int energySpent);
 
+// NOTE: the two hook delegates below are generic on purpose.
+//
+// HotHookArgs is a `ref struct` declared in CombatSolver.dll. A delegate type resolves the types
+// in its Invoke signature *while the delegate type itself is being loaded* (the runtime has to
+// validate the ref-struct usage), unlike ordinary methods whose signatures are resolved lazily.
+// Selee.dll is loaded even when CombatSolver is not installed or is disabled in-game, and the
+// game's mod loader calls Assembly.GetTypes() on it — an eagerly resolved HotHookArgs would throw
+// ReflectionTypeLoadException there and the whole mod would fail to load.
+//
+// Making the delegate generic defers the instantiation to the point where a recipe is registered
+// (which only happens after the compat layer confirmed that the solver is loaded), so the type
+// metadata of Selee.dll stays loadable without CombatSolver.dll. Constructed generic delegates
+// used as field types are resolved lazily, unlike direct delegate types.
+//
+// Consequence for future edits: do NOT put CombatSolver ref-struct types (HotHookArgs and any
+// other `allows ref struct` type) directly into a delegate declaration.
+
 /// <summary>Runs instead of the vanilla power hook switch for a Selee power.</summary>
-internal delegate void SeleePowerHook(
+internal delegate void SeleePowerHook<TArgs>(
     ref CombatHotState s,
     ref HotColdSidecar? cold,
     HotRules rules,
@@ -29,10 +46,11 @@ internal delegate void SeleePowerHook(
     HotHookMask hook,
     int powerIdx,
     HotPowerDef def,
-    ref HotHookArgs args);
+    ref TArgs args)
+    where TArgs : allows ref struct;
 
 /// <summary>Runs instead of the vanilla relic hook switch for a Selee relic.</summary>
-internal delegate void SeleeRelicHook(
+internal delegate void SeleeRelicHook<TArgs>(
     ref CombatHotState s,
     ref HotColdSidecar? cold,
     HotRules rules,
@@ -40,7 +58,8 @@ internal delegate void SeleeRelicHook(
     HotHookMask hook,
     byte activeRelicIdx,
     HotRelicDef def,
-    ref HotHookArgs args);
+    ref TArgs args)
+    where TArgs : allows ref struct;
 
 /// <summary>Dynamic TargetType resolution (e.g. XingRuDaoGe while GongMing).</summary>
 internal delegate TargetType SeleeTargetTypeResolver(in CombatHotState s, HotRules rules);

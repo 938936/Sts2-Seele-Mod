@@ -46,15 +46,24 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 
 ### 3.1 从零建立适配层（新mod接入时）
 
-1. **csproj 条件引用（检测顺序：显式覆盖 → 本地 mods → Steam 创意工坊）**：本项目的完整实现见 `Selee.csproj` 的 `CombatSolver` 注释段，检测逻辑：
+1. **检测求解器 DLL（顺序：显式覆盖 → 本地 mods → Steam 创意工坊）**：本项目完整实现见 `Selee.csproj` 的 `CombatSolver` 注释段：
    1. `$(CombatSolverDllPath)` 显式覆盖（local.props 或 `/p:` 传入）；
    2. 本地 mods 目录手动安装：`$(ModsPath)求解器v1.0.6\CombatSolver.dll`、`$(ModsPath)CombatSolver\CombatSolver.dll`；
    3. **Steam 创意工坊订阅**（STS2 的 appid 为 2868840）：`<steamapps>/workshop/content/2868840/<publishedId>/CombatSolver.dll`——用 `$(SteamLibraryPath)/workshop/content/2868840/*/CombatSolver.dll` 通配一层发布项目录，并回退 `$(Sts2Path)/../workshop/content/2868840/*/CombatSolver.dll`（多库 Steam 安装时游戏与创意工坊内容可能在不同盘）。
-   命中后加 `<Reference Include="CombatSolver" Private="false">` + `<Publicize Include="CombatSolver">`；全部未命中则 `<Compile Remove="SeleeCode\SolverCompat\**">` 整树排除。**只查 mods 目录是不够的**——创意工坊订阅是玩家最主流的安装方式。
-2. **编译缝隙**：主入口用 `static partial void OnSolverCompatReady()`（partial 方法未实现时编译器整体移除调用）。
-3. **运行期双重自检**（`SolverCompatBootstrap`）：扫描已加载程序集找 `CombatSolver`（未找到挂 `AssemblyLoad` 等待）；`VerifySeams()` 用 `type.GetMethods(All).Any(m => m.Name == ...)` 做名称存在性检查（**不要用 `AccessTools.Method(type, name)`**，多重重载抛 `AmbiguousMatchException`），任一缺失 → 记录缺失清单并静默禁用。
+   **只查 mods 目录是不够的**——创意工坊订阅是玩家最主流的安装方式。
+2. **适配代码放进独立卫星程序集**（本项目：`SolverCompat/Selee.SolverCompat.csproj` → `Selee.SolverCompat.dll`）：
+   - 主 `Selee.dll` **不引用** CombatSolver；只有卫星项目引用 + `Publicize`。
+   - 主项目检测到求解器时用 `<MSBuild>`（`AfterTargets="Build"`）构建卫星并复制到 `mods/Selee/`；未检测到时不构建并删除残留卫星。主项目用 `<Compile Remove="SolverCompat\**">` 排除卫星源码。
+   - 卫星用 `$(SeleeDllPath)` 的 `<HintPath>` 引用主 DLL（不要 `ProjectReference`，否则递归构建）；额外引用 `GodotSharp.dll`。
+   - `<MSBuild>` 的 `Properties` 不能拼项列表（`MSB4012`）：先把 `@(CombatSolverAssembly->'%(FullPath)')` 赋给属性再传。
+3. **运行期自检与加载**：主程序集的 `SolverCompatBootstrap` 扫描已加载程序集找 `CombatSolver`（未找到挂 `AssemblyLoad` 等待）；找到后 `LoadFromAssemblyPath("Selee.SolverCompat.dll")` 并反射调用 `CompatEntry.Install()`。`CompatEntry.VerifySeams()` 用 `type.GetMethods(All).Any(m => m.Name == ...)` 做名称存在性检查（**不要用 `AccessTools.Method(type, name)`**，多重重载抛 `AmbiguousMatchException`），任一缺失 → 记录缺失清单并静默禁用。
 4. **安装补丁**：独立 Harmony 实例 `"{ModId}.SolverCompat"`；`Apply()` 逐项 patch，异常捕获后整层禁用并记日志。
 5. **内容注册**：卡牌/能力/遗物配方注册（见 3.2）。
+6. **保持"未安装/未启用 = 零影响"**（本项目踩过的完整坑见 `docs/求解器适配记录.md` §4.10 / `docs/开发经验.md` 27）：
+   - **不要**把求解器写进 mod 清单的 `dependencies`——StS2 的依赖是硬校验，未安装或游戏内禁用都会让本 mod 直接 `Failed`。
+   - **主程序集里不得出现任何求解器类型**：delegate 签名、字段（含编译器为 lambda 生成的静态缓存）、基类/接口、静态字段都不行。BaseLib `PostModInitPatch.LatePostInit` 会遍历每个 mod 类型的**所有静态字段**取 `FieldType`（没有 try/catch），mod 加载器会 `GetTypes()`；任何一个求解器类型都会让无求解器玩家**游戏启动失败**。把求解器代码全部关进卫星程序集是唯一稳妥的做法。
+   - 卫星内部仍建议加固：hook delegate 泛型化（`where T : allows ref struct`）、求解器值类型不做字段（`ulong` + 属性）。
+   - 自检方法：离线 `System.Reflection.Metadata` 扫描主 DLL 全部字段签名，统计引用 CombatSolver 的数量，必须为 0；再 `Assembly.LoadFrom(Selee.dll)` + `GetTypes()`（探测目录不放 CombatSolver.dll）验证。
 
 ### 3.2 新增一张卡/一个能力的适配步骤
 
@@ -89,18 +98,27 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 
 ## 代码路径与说明
 
-### 4.1 适配层（本mod，`SeleeCode/SolverCompat/`）
+### 4.1 适配层
+
+**主程序集 `Selee.dll`（必装，无 CombatSolver 引用）**
 
 | 文件 | 职责 |
 | --- | --- |
-| `SolverCompatBootstrap.cs` | 求解器检测（AssemblyLoad 等待）、`VerifySeams` 自检、安装/禁用日志 |
-| `SolverCompatGate.cs` | Selee 感知门禁（替换 `VanillaRootGate.ValidateVanillaOnly`）；`HasSeleeContent` 供 Rust 资格补丁用 |
-| `SolverCompatPatches.cs` | 12 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
-| `SeleeSimContext.cs` | 共享模拟上下文：`EntryOf`、能力查/改/移除、叠加/共鸣事件派发、数值读取、`ApplyEntryUpgradeKeywords` |
-| `SeleeCardRecipes.cs` | 全部卡牌配方（按 Entry 分发） |
-| `SeleePowerRecipes.cs` | 全部能力配方 + `SeleePowerRuntimeVar`（运行时变量桥） |
-| `SeleeRelicRecipes.cs` | 遗物钩子配方 |
-| `MainFile.SolverCompat.cs` | `OnSolverCompatReady` 实现 |
+| `SeleeCode/MainFile.cs` | 初始化 Harmony 并调用 `SolverCompatBootstrap.TryInstall()` |
+| `SeleeCode/SolverCompat/SolverCompatBootstrap.cs` | 求解器检测（AssemblyLoad 等待）、按需 `LoadFromAssemblyPath("Selee.SolverCompat.dll")`、反射调用 `CompatEntry.Install()`、安装/失败日志 |
+
+**卫星程序集 `Selee.SolverCompat.dll`（可选，仅求解器加载后按需加载）**
+
+| 文件 | 职责 |
+| --- | --- |
+| `SolverCompat/CompatEntry.cs` | 入口：`VerifySeams` 自检、注册配方、安装补丁、安装/禁用日志 |
+| `SolverCompat/SolverCompatGate.cs` | Selee 感知门禁（替换 `VanillaRootGate.ValidateVanillaOnly`）；`HasSeleeContent` 供 Rust 资格补丁用（`SeleeAssembly = typeof(MainFile).Assembly`） |
+| `SolverCompat/SolverCompatPatches.cs` | 12 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
+| `SolverCompat/SeleeSimContext.cs` | 共享模拟上下文：`EntryOf`、能力查/改/移除、叠加/共鸣事件派发、数值读取、`ApplyEntryUpgradeKeywords` |
+| `SolverCompat/SeleeCardRecipes.cs` | 全部卡牌配方（按 Entry 分发） |
+| `SolverCompat/SeleePowerRecipes.cs` | 全部能力配方 + `SeleePowerRuntimeVar`（运行时变量桥） |
+| `SolverCompat/SeleeRelicRecipes.cs` | 遗物钩子配方 |
+| `SolverCompat/Selee.SolverCompat.csproj` | 卫星项目（引用 Selee/sts2/CombatSolver + Publicize） |
 
 ### 4.2 补丁清单（当前 12 个）
 
@@ -301,6 +319,7 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 | 部署时找不到普通手牌（非状态键） | 升级改变关键词/费用未同步到 hot 卡 | 补丁 12；核对费用/关键词的 OnUpgrade |
 | 适配层未生效（无 `[Selee/SolverCompat] 安装成功`） | 求解器未加载/`VerifySeams` 版本不匹配 | 查 godot.log 缺失接口清单，更新补丁目标或升级兼容层 |
 | `stage=rootRepair exception=` | 根修复抛错（def 表结构变化） | 对照 HotPowerDef/HotCardDef 字段与字典类型，修 `HotRulesRepair` |
+| 未安装求解器时 `ReflectionTypeLoadException: Could not load ... CombatSolver`；已安装但禁用时报 `MISSING_DEPENDENCY`；或启动时 `Encountered error on game startup!`（栈里有 `BaseLib.Patches.PostModInitPatch.CheckSpecialSpireField`） | 清单声明了求解器依赖；主程序集里存在求解器类型（delegate 签名 ref struct / 字段），mod 加载器的 `GetTypes()` 和 BaseLib 的静态字段扫描会立即解析 | 移除清单依赖；把全部求解器代码拆进卫星 `Selee.SolverCompat.dll`，主 DLL 零引用（§4.10 / 经验 27） |
 
 ### 5.6 实机验证手段
 
@@ -314,7 +333,7 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 
 记录分三处，各司其职（避免重复）：
 
-1. **通用编码模式 → `docs/开发经验.md` 新增章节**：按 `kai-fa-jing-yan-ji-lu` skill 的流程（用户需求/实现方案/方案来源 三段式 + 封面目录条目）。已有条目：23（适配框架）、24（BaseLib Entry 前缀）、25（AfterDamageReceived 主体校验）。发现新的通用模式（新原语用法、新陷阱）时新增章节并更新目录编号。
+1. **通用编码模式 → `docs/开发经验.md` 新增章节**：按 `kai-fa-jing-yan-ji-lu` skill 的流程（用户需求/实现方案/方案来源 三段式 + 封面目录条目）。已有条目：23（适配框架）、24（BaseLib Entry 前缀）、25（AfterDamageReceived 主体校验）、27（可选依赖模组零影响）。发现新的通用模式（新原语用法、新陷阱）时新增章节并更新目录编号。
 2. **求解器专属内容建模 → `docs/求解器适配记录.md`**：
    - 完善/新增卡牌建模 → 更新 §6.1「完善建模的卡牌」表格（参照原版卡 / 建模方式 / 验证方式）；
    - 架构、补丁清单、根因分析、维护注意事项 → 更新对应章节（§2/§3/§4/§7）；

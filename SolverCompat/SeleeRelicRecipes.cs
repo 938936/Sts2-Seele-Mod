@@ -21,8 +21,16 @@ internal static class SeleeRelicRecipes
     internal sealed class SeleeRelicRecipe
     {
         public required Type RelicType;
-        public HotHookMask HookMask;
-        public SeleeRelicHook? Hook;
+
+        // See SeleePowerRecipe.HookMask: CombatSolver value types must not appear as fields.
+        private ulong _hookMask;
+        public HotHookMask HookMask
+        {
+            get => (HotHookMask)_hookMask;
+            set => _hookMask = (ulong)value;
+        }
+
+        public SeleeRelicHook<HotHookArgs>? Hook;
     }
 
     private static readonly Dictionary<Type, SeleeRelicRecipe> ByType = new();

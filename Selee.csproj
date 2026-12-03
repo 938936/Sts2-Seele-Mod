@@ -32,10 +32,16 @@
     </ItemGroup>
 
     <!-- ============================================================
-         CombatSolver (战斗路线求解器) compatibility layer.
-         The reference is only added when the solver mod DLL is found
-         at build time; the whole SolverCompat source tree is compiled
-         out otherwise.
+         CombatSolver (战斗路线求解器) optional compatibility layer.
+
+         Selee.dll itself NEVER references CombatSolver. When the solver
+         DLL is found at build time, the satellite project
+         SolverCompat/Selee.SolverCompat.csproj is built into
+         Selee.SolverCompat.dll and shipped next to Selee.dll; the main
+         mod loads it at runtime only after the solver mod is loaded.
+         Without the solver the satellite assembly is not built and
+         Selee.dll stays loadable by the game's / BaseLib's / RitsuLib's
+         reflection scans.
 
          Search order (first hit wins):
            1. <project> or /p:CombatSolverDllPath=... explicit override
@@ -51,6 +57,8 @@
     <PropertyGroup>
         <CombatSolverWorkshopContentDir Condition="'$(CombatSolverWorkshopContentDir)' == ''">$(SteamLibraryPath)/workshop/content/2868840</CombatSolverWorkshopContentDir>
         <CombatSolverWorkshopContentDirFallback Condition="'$(CombatSolverWorkshopContentDirFallback)' == ''">$(Sts2Path)/../workshop/content/2868840</CombatSolverWorkshopContentDirFallback>
+        <SolverCompatProject>$(MSBuildProjectDirectory)\SolverCompat\Selee.SolverCompat.csproj</SolverCompatProject>
+        <SolverCompatOutputDir>$(MSBuildProjectDirectory)\SolverCompat\bin\$(Configuration)\net9.0</SolverCompatOutputDir>
     </PropertyGroup>
     <ItemGroup>
         <!-- 1. Explicit override (project property, local.props or /p:CombatSolverDllPath=...) -->
@@ -75,15 +83,11 @@
     <ItemGroup Condition="'@(_CombatSolverExplicit)' == '' and '@(_CombatSolverLocal)' == ''">
         <CombatSolverAssembly Include="@(_CombatSolverWorkshop)"/>
     </ItemGroup>
-    <ItemGroup Condition="'@(CombatSolverAssembly)' != ''">
-        <Reference Include="CombatSolver">
-            <HintPath>@(CombatSolverAssembly)</HintPath>
-            <Private>false</Private>
-        </Reference>
-        <Publicize Include="CombatSolver" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false"/>
-    </ItemGroup>
-    <ItemGroup Condition="'@(CombatSolverAssembly)' == ''">
-        <Compile Remove="SeleeCode\SolverCompat\**"/>
+    <ItemGroup>
+        <!-- The satellite project has its own default items; keep them out of Selee.dll. -->
+        <Compile Remove="SolverCompat\**"/>
+        <EmbeddedResource Remove="SolverCompat\**"/>
+        <None Remove="SolverCompat\**"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -135,10 +139,31 @@
     <Target Name="ReportCombatSolverCompat" BeforeTargets="BeforeCompile">
         <Message Importance="high"
                  Condition="'@(CombatSolverAssembly)' != ''"
-                 Text="CombatSolver compat enabled: @(CombatSolverAssembly)"/>
+                 Text="CombatSolver compat enabled: @(CombatSolverAssembly) (building SolverCompat/Selee.SolverCompat.csproj)"/>
         <Message Importance="high"
                  Condition="'@(CombatSolverAssembly)' == ''"
-                 Text="CombatSolver compat disabled: CombatSolver.dll not found in '$(ModsPath)求解器v1.0.6', '$(ModsPath)CombatSolver' or '$(CombatSolverWorkshopContentDir)/*'. The SolverCompat source tree is compiled out."/>
+                 Text="CombatSolver compat disabled: CombatSolver.dll not found in '$(ModsPath)求解器v1.0.6', '$(ModsPath)CombatSolver' or '$(CombatSolverWorkshopContentDir)/*'. Selee.SolverCompat.dll will not be built; Selee.dll has no solver reference."/>
+    </Target>
+
+    <!-- Build the optional satellite assembly after the main mod and copy it next to Selee.dll. -->
+    <Target Name="BuildSolverCompat" AfterTargets="Build"
+            Condition="'@(CombatSolverAssembly)' != ''">
+        <PropertyGroup>
+            <_CombatSolverDllPath>@(CombatSolverAssembly->'%(FullPath)')</_CombatSolverDllPath>
+        </PropertyGroup>
+        <Message Importance="high" Text="Building solver compat satellite: $(SolverCompatProject)"/>
+        <MSBuild Projects="$(SolverCompatProject)"
+                 Targets="Restore;Build"
+                 Properties="Configuration=$(Configuration);SeleeDllPath=$(TargetPath);CombatSolverDllPath=$(_CombatSolverDllPath)"/>
+        <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb"
+              DestinationFolder="$(ModsPath)$(MSBuildProjectName)/"
+              SkipUnchangedFiles="true"/>
+    </Target>
+
+    <!-- Never leave a stale satellite assembly in the mods folder after a build without the solver. -->
+    <Target Name="RemoveStaleSolverCompat" AfterTargets="Build"
+            Condition="'@(CombatSolverAssembly)' == ''">
+        <Delete Files="$(ModsPath)$(MSBuildProjectName)\Selee.SolverCompat.dll;$(ModsPath)$(MSBuildProjectName)\Selee.SolverCompat.pdb"/>
     </Target>
 
     <Target Name="CheckDependencyPaths">

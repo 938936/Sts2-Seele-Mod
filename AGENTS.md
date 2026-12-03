@@ -33,8 +33,14 @@ SeleeCode/              # All C# mod code (namespace: Selee.SeleeCode.*)
   Patch/
     SeleeHook.cs        # Custom hook interface (ISeleeHook) for cross-entity interactions
     SeleeCardKeyword.cs # Custom card keywords via [CustomEnum]
+  SolverCompat/
+    SolverCompatBootstrap.cs # Loads the optional Selee.SolverCompat.dll satellite once CombatSolver is loaded
   Extensions/
     StringExtensions.cs # Asset path helpers (ImagePath, CardImagePath, PowerImagePath, etc.)
+
+SolverCompat/           # Selee.SolverCompat.dll satellite project (CombatSolver recipes/patches).
+                        # References CombatSolver; built and shipped only when the solver DLL is found
+                        # at build time, loaded at runtime via reflection. Never referenced by Selee.dll.
 
 Selee/                  # Godot resources (excluded from C# compilation)
   images/               # card_portraits/, powers/, relics/, charui/, scenes/
