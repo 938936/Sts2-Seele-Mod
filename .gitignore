@@ -13,3 +13,5 @@ packages/
 Directory.Build.props
 __pycache__/
 *.pyc
+# Office 打开文档时生成的临时锁文件
+~$*

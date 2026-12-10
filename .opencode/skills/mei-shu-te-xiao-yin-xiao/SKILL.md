@@ -23,6 +23,8 @@ description: 为 Selee mod 开发/修改美术素材、战斗动画、卡牌特�
 12. [提交前检查](#12-提交前检查)
 13. [常见问题](#13-常见问题)
 14. [本次案例：诞生=终末](#14-本次案例诞生终末)
+15. [本次案例：如朝露，消散于晨曦](#15-本次案例如朝露消散于晨曦)
+16. [本次案例：如晚星，谧引归途](#16-本次案例如晚星谧引归途)
 
 ---
 
@@ -413,3 +415,37 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 动画：新增 `selee_creature_anim.tscn` 与 `SeleeCardCastAnimationPatch`；用 `fx_reset()` 修复施法动画被攻击打断后的蓝色光圈残留。
 - 测试：存档1 实机验证伤害、刀光范围、X 刀光、音效与动画打断；测试报告在 `docs/测试报告/`。
 - 预算：本案例 Meowa 实际消耗 21/50 积分；Updream 未使用。
+
+## 15. 本次案例：如朝露，消散于晨曦
+
+需求：打出时播放语音；**只把背景**在 0.75s 内压暗到 70% 黑（角色/敌人/UI 不变）；语音尾部停顿时播放水晶碎裂音效 + 从敌群中间向外发散的深蓝水晶碎片与淡蓝光效，0.25s 扩散完成并结算伤害；之后 0.5s 还原背景；被打断不能残留。
+
+实现要点：
+
+- 背景：`SeleeCode/Vfx/RuZhaoLuChenXiScreenFx.cs` 是挂在房间上的普通 `Node` 导演，把 `%BgContainer.Modulate` 从 1 乘到 0.3（`_Process` 里 `Mathf.MoveToward` 推 `_level`，0.75s 变暗 / 0.5s 还原）——这是“只压暗背景”的正确做法；随房间释放；20s 自毁兜底；`finally` 一定 `FadeOut()`。
+- 提前碎裂：`PlaySfx` 返回的 `AudioStreamPlayer.Stream.GetLength()` 拿真实时长，等待 `max(length - 1.2s, fallback)`，再用 `Task.WhenAny(finished, Cmd.Wait(wait))` 兜底（战斗结束 / `FastMode.Instant` / 播放器被回收）。**不要写死时长**。
+- 水晶碎裂：`SeleeCode/Vfx/RuZhaoLuCrystalBurstVfx.cs`（`Node2D`）在 `_Ready` 里按角度生成 30 片矛头状 `Polygon2D`（深蓝本体 + 单侧淡蓝高光面 + `Line2D` 亮白描边）与 12 条淡蓝光条，加一张 `liang_zi_aura.png` 加色辉光做爆心；每片 Tween 从 0.16 缩放到 1 形成由中心向外发散，0.25s 展开 / 0.08s 停留 / 0.28s 淡出后自毁。**不要套蝴蝶剪影蒙版**（用户明确不要边框）；爆点按视口轻量钳制，避免敌人贴边时特效全在屏幕外；挂在 `CombatVfxContainer`（角色之上、UI 之下）。
+- 时序：`BeforeDamage(async () => { screen.Break(state); await Cmd.Wait(0.25f); })`，再结算伤害；`finally` 里 `FadeOut()`。
+- 音效：`Selee/audio/ru_zhao_lu_chen_xi.mp3`（用户提供）、`ru_zhao_lu_glass_break.mp3`（Meowa `audio sfx-generate`，2s）。
+- 测试注意：抓帧时窗口失焦会 `MuteInBackground`（限 30FPS + 静音），短时淡出别用这种帧判定；看水晶形状可临时把 `SpreadSeconds/HoldSeconds` 调大（1.6s/1.2s）发布 debug 包，看完立刻改回 0.25s/0.08s 再发布。
+- 详细记录：`docs/开发经验.md` #32；测试报告 `docs/测试报告/如朝露消散于晨曦特效音效测试_2026-12-10-18-48-13.md`。
+- 预算：Meowa 实际 9/50 积分（水晶音效 4 + 早期蝴蝶剪影 5，剪影方案最终弃用）；Updream 未使用。
+
+## 16. 本次案例：如晚星，谧引归途
+
+需求：打出时播放指定音效（0.89s），**音效开始播放 0.2s 后**施加「星环爆发」；同时在屏幕中间展开光翼特效（参考卡图：白青发光羽翼 + 光环 + 中心光爆）。
+
+实现要点：
+
+- 素材：**只让 AI 画翅膀本体**。Updream `qwen-image-3.0-pro`（16:9 1K，上传卡图作参考图）出纯黑底光翼，一次成功 25 积分；辉光/中心闪光/星尘全部代码生成，比多生成几张图更可控也更省积分。
+  - `origin` 会员用不了 `gpt-image-2-6-*`/`seedream-5.0-pro`（403 `MODEL_LEVEL_INSUFFICIENT`）；失败时复用已建节点：`generate image --node <id> --model ...`。
+- 本地派生（`tools/vfx/make_wanxing_wings.py`）：主图 alpha = `luma^0.88` + 裁边；辉光图 = 对 alpha/RGB 分别高斯模糊并加边距，几何与翅膀完全对齐。
+- VFX：`SeleeCode/Vfx/RuWanXinWingsVfx.cs`（`Node2D`）——bloom（加色，1.12 倍）+ wings（加色，`scale.x` 0.18→1 Expo/Out 0.4s 做“展开”）+ `liang_zi_aura` 中心闪光 + `CpuParticles2D` 星尘；根节点一条 Tween：`Open+Hold` → 0.5s 淡出 → 自毁。
+- 挂载：`room.BackCombatVfxContainer`（角色之后、背景之前）——挂 `CombatVfxContainer` 会把角色和敌人一起洗白；`GlobalPosition` 赋值已自动换算 `SceneContainer` 的镜头缩放/偏移，实测光柱正落在屏幕水平中心。
+- 时序：`OnPlay` 里 `RuWanXinMiYinGuiTuFx.Play()` → `await Cmd.Wait(0.2f)` → `PowerCmd.Apply<XingHuanBaoFaPower>`；VFX/音效只在 `LocalContext.IsMe(base.Owner)` 时播（卡牌 `Owner` 本身是 `Player`）。
+- 音效：`Selee/audio/ru_wan_xin_mi_yin_gui_tu.wav`（用户提供，`compress/mode=0` 走 PCM 保真）。
+- 测试注意：`win_control.py` 一帧 0.65–0.87s，1.5s 演出可能抓不到；**临时把 Open/Hold/Fade 放大到 0.9/2.4/1.2 发布一版**看清开合，再改回 0.4/0.6/0.5。判帧用区域亮度均值。CombatSolver 面板是半透明遮罩，会把左半光环压暗成灰棕色，别当成特效 bug。
+- 详细记录：`docs/开发经验.md` #33。
+- 预算：Updream 实际 25/100 积分；Meowa 未使用（辉光用 PIL 本地派生）。
+
+

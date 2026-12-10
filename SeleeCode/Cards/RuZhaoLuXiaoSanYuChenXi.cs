@@ -1,5 +1,6 @@
 using System.Linq;
 using Selee.SeleeCode.Extensions;
+using Selee.SeleeCode.Vfx;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -28,10 +29,32 @@ public class RuZhaoLuXiaoSanYuChenXi() : SeleeCard(2, CardType.Attack, CardRarit
 
         var targets = base.CombatState!.HittableEnemies.ToList();
 
-        await DamageCmd.Attack(DynamicVars.Damage.BaseValue)
-            .FromCard(this,cardPlay)
-            .TargetingAllOpponents(base.CombatState!)
-            .Execute(choiceContext);
+        // Presentation: the screen darkens while the theme line plays, the glass shatters the
+        // instant it ends, and the screen brightens back up after the damage lands.
+        var screen = RuZhaoLuChenXiFx.Begin();
+        try
+        {
+            if (screen != null)
+            {
+                await screen.WaitBreakAsync();
+            }
+
+            await DamageCmd.Attack(DynamicVars.Damage.BaseValue)
+                .FromCard(this, cardPlay)
+                .TargetingAllOpponents(base.CombatState!)
+                .BeforeDamage(async () =>
+                {
+                    // Fracture starts with the hit and finishes exactly as damage is dealt.
+                    screen?.Break(base.CombatState!);
+                    await Cmd.Wait(0.25f);
+                })
+                .Execute(choiceContext);
+        }
+        finally
+        {
+            // Always restore the screen, even if the attack was interrupted mid-flight.
+            screen?.FadeOut();
+        }
 
         _killedEnemy = targets.Any(e => e.IsDead);
 
