@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using Godot;
 using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Cards;
@@ -12,6 +13,7 @@ using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.Models;
 using Selee.SeleeCode.Patch;
+using Selee.SeleeCode.Vfx;
 
 namespace Selee.SeleeCode.Powers;
 
@@ -25,6 +27,20 @@ public class LiangZiXingTaiPower() : SeleePower, ISeleeHook
     ];
 
     private bool _dieJiaTriggeredThisTurn = false;
+    private LiangZiXingTaiFormVfx? _vfx;
+
+    public override Task AfterApplied(Creature? applier, CardModel? cardSource)
+    {
+        _vfx = LiangZiXingTaiFormVfx.Create(base.Owner);
+        return Task.CompletedTask;
+    }
+
+    public override Task AfterRemoved(Creature oldOwner)
+    {
+        if (_vfx != null && GodotObject.IsInstanceValid(_vfx)) _vfx.SetActive(isActive: false);
+        _vfx = null;
+        return Task.CompletedTask;
+    }
 
     public override async Task AfterSideTurnStart(CombatSide side, IReadOnlyList<Creature> participants, ICombatState combatState)
     {
@@ -32,6 +48,7 @@ public class LiangZiXingTaiPower() : SeleePower, ISeleeHook
         {
             _dieJiaTriggeredThisTurn = false;
             Flash();
+            if (_vfx != null && GodotObject.IsInstanceValid(_vfx)) _vfx.OnEffectTriggered();
             await PowerCmd.Apply<LiangZiDieJiaPower>(new ThrowingPlayerChoiceContext(), base.Owner, Amount, base.Owner, null);
         }
     }
@@ -60,6 +77,7 @@ public class LiangZiXingTaiPower() : SeleePower, ISeleeHook
         {
             _dieJiaTriggeredThisTurn = true;
             Flash();
+            if (_vfx != null && GodotObject.IsInstanceValid(_vfx)) _vfx.OnEffectTriggered();
             await CardPileCmd.Draw(choiceContext ?? new HookPlayerChoiceContext(owner, LocalContext.NetId ?? 0, GameActionType.Combat), DynamicVars["Cards"].IntValue, owner);
         }
     }

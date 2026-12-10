@@ -1,2 +1,2 @@
-powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
+powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1
 pause
