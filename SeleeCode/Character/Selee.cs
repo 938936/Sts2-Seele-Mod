@@ -65,5 +65,12 @@ public class Selee : PlaceholderCharacterModel
     public override string CustomMapMarkerPath => "希儿头像128.png".CharacterUiPath();
 
     public override string CustomCharacterSelectBg => "scenes/char_select_bg_selee.tscn".ImagePath();
-    public override string CustomVisualPath =>"scenes/selee_creature.tscn".ImagePath();
+    public override string CustomVisualPath => "scenes/selee_creature_anim.tscn".ImagePath();
+
+    // Battle visual is a Godot AnimationPlayer scene (idle / attack / cast / hurt / die),
+    // driven by BaseLib's CustomAnimation patch. These timings line up the damage/cast
+    // resolution with the visual impact frame of the clips.
+    public override float AttackAnimDelay => 0.12f;
+    public override float CastAnimDelay => 0.12f;
+    public override float DeathAnimTime => 1.5f;
 }

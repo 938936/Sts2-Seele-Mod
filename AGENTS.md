@@ -48,6 +48,10 @@ Selee/                  # Godot resources (excluded from C# compilation)
     zhs/                # Chinese localization JSONs (cards, powers, relics, etc.)
     eng/                # English localization JSONs
 
+tools/character_anim/   # Battle-visual asset pipeline (see docs/开发经验.md #28)
+                        # source/ (Updream green-screen art) -> Selee/images/scenes/anim/
+                        # process_sprites.py, build_scene.py, validate_scene.gd
+
 docs/
   开发经验.md            # Hard-won implementation notes (read before implementing unknown effects)
   求解器适配记录.md      # CombatSolver adaptation: architecture, patch list, recipes, root causes
@@ -61,6 +65,17 @@ Optional adaptation layer for the CombatSolver mod (never required at runtime).
 - `SeleeCode/SolverCompat/` — bootstrap in `Selee.dll`; detects the solver and loads the satellite
 - `SolverCompat/` — satellite project `Selee.SolverCompat.dll`: gates, Harmony patches, card/power/relic recipes
 - `docs/求解器适配记录.md` — authoritative notes: seam list, modeling rules, troubleshooting (read before touching this layer)
+
+## Battle Visual
+
+- `Selee/images/scenes/selee_creature_anim.tscn` — AnimationPlayer-driven `NCreatureVisuals` source scene
+  (clips: `idle`, `attack`, `cast`, `hurt`, `die`, `revive`, `powerup`, `relaxed`). BaseLib auto-converts the
+  scene and forwards creature animation triggers; non-looping clips call `play("idle")` at their end.
+- `SeleeCode/Patch/SeleeCardCastAnimationPatch.cs` — Skill/Power cards trigger `Cast`/`PowerUp`
+  (vanilla cards do this per-card; our cards do not).
+- Art pipeline: `tools/character_anim/` — Updream green-screen poses → chroma key + alignment →
+  `Selee/images/scenes/anim/`. Run `godot --headless --import` after changing images, then
+  `dotnet publish -c Debug` to rebuild the PCK.
 
 ## Key Conventions
 
