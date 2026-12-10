@@ -16,6 +16,26 @@
         <NoWarn>$(NoWarn);MSB3270</NoWarn>
     </PropertyGroup>
 
+    <!-- ============================================================
+         Steam Workshop upload workspace (sts2-mod-uploader / ModUploader).
+
+         SeleeMod\upload\SeeleMod\          <- sibling of the repo root, the workspace passed to
+                                               `ModUploader.exe upload -w`
+           workshop.json                    <- title/description/changeNote/tags/dependencies
+           image.png                        <- cover (must be < 1MB)
+           mod_id.txt                       <- workshop item id (3747690864), never hand-edit
+           content/                         <- everything dotnet build/publish drops here
+
+         Every build/publish refreshes content/ (dll + pdb + manifest + 更新日志, and the .pck
+         after `dotnet publish`), so an upload can never ship stale binaries. Override the
+         location with /p:WorkshopUploadDir=... or in local Directory.Build.props; when the
+         workspace directory is absent the copy is skipped and the build still succeeds.
+         ============================================================ -->
+    <PropertyGroup>
+        <WorkshopUploadDir Condition="'$(WorkshopUploadDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\upload\SeeleMod'))</WorkshopUploadDir>
+        <WorkshopContentDir>$(WorkshopUploadDir)\content</WorkshopContentDir>
+    </PropertyGroup>
+
     <ItemGroup Condition="Exists('$(Sts2DataDir)')">
         <Reference Include="0Harmony">
             <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
@@ -124,6 +144,7 @@
       <Content Include=".opencode\skills\kai-fa-jing-yan-ji-lu\SKILL.md" />
       <Content Include=".opencode\skills\neng-li-kai-fa\SKILL.md" />
       <Content Include=".opencode\skills\yi-wu-kai-fa\SKILL.md" />
+      <Content Include=".opencode\skills\workshop-upload\SKILL.md" />
       <Content Include="AGENTS.md" />
       <Content Include="docs\开发经验.md" />
       <Content Include="docs\设计文档.xlsx" />
@@ -158,12 +179,18 @@
         <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb"
               DestinationFolder="$(ModsPath)$(MSBuildProjectName)/"
               SkipUnchangedFiles="true"/>
+        <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb"
+              DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)')"
+              SkipUnchangedFiles="true"/>
     </Target>
 
     <!-- Never leave a stale satellite assembly in the mods folder after a build without the solver. -->
     <Target Name="RemoveStaleSolverCompat" AfterTargets="Build"
             Condition="'@(CombatSolverAssembly)' == ''">
         <Delete Files="$(ModsPath)$(MSBuildProjectName)\Selee.SolverCompat.dll;$(ModsPath)$(MSBuildProjectName)\Selee.SolverCompat.pdb"/>
+        <Delete Files="$(WorkshopContentDir)\Selee.SolverCompat.dll;$(WorkshopContentDir)\Selee.SolverCompat.pdb"
+                Condition="Exists('$(WorkshopContentDir)')"/>
     </Target>
 
     <Target Name="CheckDependencyPaths">
@@ -185,10 +212,36 @@
               DestinationFolder="$(ModsPath)/$(MSBuildProjectName)"/>
     </Target>
 
+    <!--
+      Mirrors the mods-folder copy into the Steam Workshop upload workspace so that
+      `ModUploader.exe upload -w SeeleMod` always ships exactly what was just built.
+      The copy only runs when the workspace already exists (a fresh clone has no upload/),
+      so building on another machine never creates a half-built workspace.
+    -->
+    <Target Name="CopyToWorkshopOnBuild" AfterTargets="PostBuildEvent">
+        <Message Text="Copying .dll .pdb .json and 更新日志 to workshop upload folder '$(WorkshopContentDir)'."
+                 Condition="Exists('$(WorkshopContentDir)')"
+                 Importance="high"/>
+        <Message Text="Workshop upload folder '$(WorkshopContentDir)' does not exist; skipping workshop copy."
+                 Condition="!Exists('$(WorkshopContentDir)')"
+                 Importance="normal"/>
+        <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)')"/>
+        <Copy SourceFiles="$(AssemblyName).json" DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)')"/>
+        <Copy SourceFiles="$(TargetDir)$(TargetName).pdb" DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)')"/>
+        <Copy SourceFiles="更新日志/更新日志.md" DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)')"/>
+    </Target>
+
     <Target Name="CopyQuickPck" AfterTargets="PackPck" Condition="Exists('$(PckPackerOutputPath)') And '$(PckPackerSkipped)' != 'true'">
         <Message Text="Copying quick .pck to mods folder." Importance="high"/>
         <Copy SourceFiles="$(PckPackerOutputPath)"
               DestinationFolder="$(ModsPath)/$(MSBuildProjectName)"/>
+        <Copy SourceFiles="$(PckPackerOutputPath)"
+              DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)')"/>
     </Target>
 
     <Target Name="NeedGodotForPublish" BeforeTargets="Publish">
@@ -201,5 +254,9 @@
         <Exec Command="&quot;$(GodotPath)&quot; --headless --export-pack &quot;BasicExport&quot; &quot;$(ModsPath)$(MSBuildProjectName)/$(MSBuildProjectName).pck&quot;"
               EnvironmentVariables="IsInnerGodotExport=true;MSBUILDDISABLENODEREUSE=1"
               ContinueOnError="WarnAndContinue"/>
+        <!-- Same .pck goes to the workshop workspace, otherwise the upload keeps the old assets. -->
+        <Copy SourceFiles="$(ModsPath)$(MSBuildProjectName)/$(MSBuildProjectName).pck"
+              DestinationFolder="$(WorkshopContentDir)/"
+              Condition="Exists('$(WorkshopContentDir)') and Exists('$(ModsPath)$(MSBuildProjectName)/$(MSBuildProjectName).pck')"/>
     </Target>
 </Project>

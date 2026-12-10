@@ -1,5 +1,13 @@
 使用opencode开发的提示词记录
 
+请更改构建配置，让构建结果同时拷贝到创意工坊上传目录。
+上传目录：C:\Users\joyce\Documents\sts_mods\SeleeMod\upload\SeeleMod
+
+同时根据上传目录的结构将创意工坊上传skill引入该项目
+参考skill：C:\Users\joyce\Documents\sts_mods\SeedReview\.opencode\skills\workshop-upload
+创意工坊上传项目：C:\Users\joyce\Documents\sts_mods\sts2-mod-uploader
+
+
 请为卡牌“诞生=终末”添加卡牌特效和音效。
 打出卡牌时，创建一道淡蓝色刀光横扫所有敌人，造成伤害。
 如果存在处于量子坍缩状态的敌人，在短暂延迟后，这些敌人身上出现X型刀光，并失去生命值。

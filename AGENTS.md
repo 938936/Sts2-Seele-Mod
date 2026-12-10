@@ -6,8 +6,10 @@ Slay the Spire 2 character mod for 希儿 (Seele/Selee). C# / Godot 4.5.1 / .NET
 
 ## Build & Run
 
-- **Build**: `dotnet build` — auto-copies .dll, .pdb, and Selee.json to the game's mods folder
-- **Publish**: `dotnet publish` — requires `GodotPath` set in `Directory.Build.props`; exports .pck via Godot headless
+- **Build**: `dotnet build` — auto-copies .dll, .pdb, and Selee.json to the game's mods folder **and** to the Workshop upload workspace `../upload/SeeleMod/content`
+- **Publish**: `dotnet publish` — requires `GodotPath` set in `Directory.Build.props`; exports .pck via Godot headless, then copies the .pck to mods and to the Workshop workspace. **`.pck` is only produced by publish**, never by build
+- **Workshop release**: `tools/upload_workshop.ps1` (publish Release → validate → `ModUploader.exe upload -w SeeleMod`). Workflow and failure modes: `.opencode/skills/workshop-upload/SKILL.md`
+- The Workshop workspace (`../upload/SeeleMod/`) lives outside this repo and is gitignored by absence; if it's missing, the build copy is skipped with a message. Override with `/p:WorkshopUploadDir=...`
 - **Prerequisite**: StS2 must be installed; `Sts2PathDiscovery.props` auto-discovers it from Steam. If not found, set `Sts2Path` manually in `Directory.Build.props`
 - The game's `sts2.dll` and `0Harmony.dll` are referenced from `Sts2DataDir` (not packaged)
 - `Krafs.Publicizer` makes originally private/protected game members accessible
@@ -51,6 +53,8 @@ Selee/                  # Godot resources (excluded from C# compilation)
 tools/character_anim/   # Battle-visual asset pipeline (see docs/开发经验.md #28)
                         # source/ (Updream green-screen art) -> Selee/images/scenes/anim/
                         # process_sprites.py, build_scene.py, validate_scene.gd
+
+tools/upload_workshop.ps1  # Workshop release: publish -> validate content/ -> ModUploader upload
 
 docs/
   开发经验.md            # Hard-won implementation notes (read before implementing unknown effects)
