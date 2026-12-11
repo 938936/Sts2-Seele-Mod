@@ -408,40 +408,23 @@ internal static class SeleeCardRecipes
         Add(new SeleeCardRecipe
         {
             CardType = typeof(GanLinHuiXiang),
-            AfterMoveToResultPile = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, int playIdx) =>
+            AfterMoveToResultPile = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, int resultIdx) =>
             {
                 if (!SeleeSim.GongMingActive(in s, rules))
                     return;
-                // Vanilla moved the played card to the END of the discard pile; find it there by
-                // its def entry (indices shift after the result-pile move, so search from the back).
-                if (s.DiscardCount == 0)
+                // Live CardModel.GetResultLocationForCardPlay sends the played card to Hand instead
+                // of Discard while 简并动能 is up. The engine already moved it to the discard pile at
+                // its back; resultIdx is that instance (identified by UID before the move).
+                if ((uint)resultIdx >= (uint)s.TotalCardCount)
                     return;
-                int discardStart = HotPiles.ZoneStart(in s, HotPileKind.Discard);
-                ushort? ganLinDef = null;
-                for (int i = s.TotalCardCount - 1; i >= discardStart; i--)
-                {
-                    ushort cid = s.Cards[i].CardDefId;
-                    if (cid == 0 || cid >= rules.Cards.Length)
-                        continue;
-                    if (rules.Cards[cid].Entry == ganLinHuiXiangEntry)
-                    {
-                        ganLinDef = cid;
-                        break;
-                    }
-                }
-                if (ganLinDef == null)
+                ushort defId = s.Cards[resultIdx].CardDefId;
+                if (defId == 0 || defId >= rules.Cards.Length)
                     return;
-                int found = -1;
-                for (int i = discardStart + s.DiscardCount - 1; i >= discardStart; i--)
-                {
-                    if (s.Cards[i].CardDefId == ganLinDef.Value)
-                    {
-                        found = i;
-                        break;
-                    }
-                }
-                if (found >= 0 && (s.MaxHandSize == 0 || s.HandCount < s.MaxHandSize))
-                    HotPiles.MoveCard(ref s, found, HotPileKind.Hand, s.HandCount);
+                if (!string.Equals(rules.Cards[defId].Entry, ganLinHuiXiangEntry, StringComparison.Ordinal))
+                    return;
+                if (s.MaxHandSize != 0 && s.HandCount >= s.MaxHandSize)
+                    return; // hand full: live keeps it in the discard pile
+                HotPiles.MoveCard(ref s, resultIdx, HotPileKind.Hand, s.HandCount);
             },
             Effect = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotCardDef def, int playIdx, int targetEnemySlot, int energySpent) =>
             {

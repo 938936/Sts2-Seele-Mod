@@ -24,20 +24,30 @@ namespace Selee.SeleeCode.SolverCompat;
 /// deliberately avoided because Harmony's DMD cannot wrap methods declared on private nested
 /// types):
 ///  1. VanillaRootGate.ValidateVanillaOnly        — prefix: Selee-aware allowlist gate.
-///  2. InCombatRustKernelEligibility.AssessHostEligibility — prefix: Selee → C# HotKernel only.
-///  3. HotRootBuilder.BuildFromLive               — postfix: repair rules for Selee content.
-///  4. HotCombatEngine.ExecuteCardEffects          — prefix: run Selee card effect recipes.
-///  5. HotCombatEngine.DispatchSinglePowerHook     — prefix: run Selee power hook recipes.
-///  6. HotRelics.DispatchRelicHook                 — prefix: run Selee relic hook recipes.
-///  7. HotCombatEngine.GetEffectiveCardTargetType  — prefix: dynamic target types.
-///  8. HotCombatEngine.ResolveMovedCardInPlay      — postfix: result-pile adjustments.
-///  9. HotKeywords.ToMask                          — prefix: custom keyword → None.
-/// 10. HotImportSupport.FormatLiveChoiceCardKey    — postfix: drop custom keyword tokens.
-/// 11. HotImportSupport.IsSemanticVar              — prefix: runtime-mutable power vars stay
+///  2. HotRootBuilder.BuildFromLive               — postfix: repair rules for Selee content.
+///  3. HotCombatEngine.ExecuteCardEffects          — prefix: run Selee card effect recipes.
+///  4. HotCombatEngine.DispatchSinglePowerHook     — prefix: run Selee power hook recipes.
+///  5. HotRelics.DispatchRelicHook                 — prefix: run Selee relic hook recipes.
+///  6. HotCombatEngine.GetEffectiveCardTargetType  — prefix: dynamic target types.
+///  7. HotCombatEngine.ResolveMovedCardInPlay      — prefix captures the played card's identity
+///                                                   (the pile layout shifts inside the method),
+///                                                   postfix: result-pile adjustments.
+///  8. HotKeywords.ToMask                          — prefix: custom keyword → None.
+///  9. HotImportSupport.FormatLiveChoiceCardKey    — postfix: drop custom keyword tokens.
+/// 10. HotImportSupport.IsSemanticVar              — prefix: runtime-mutable power vars stay
 ///                                                   presentation-level (carried by HotPower.Aux*).
-/// 12. HotCombatEngine.UpgradeCard                  — postfix: Selee OnUpgrade keyword deltas
+/// 11. HotCombatEngine.UpgradeCard                  — postfix: Selee OnUpgrade keyword deltas
 ///                                                   (LuoYing → Retain) on mid-combat upgrades.
 /// </summary>
+/// <remarks>
+/// 12. <c>HotCombatEngine.TriggerAfterEnergyResetPowers</c> postfix — Selee powers whose live hook is
+///     <c>AbstractModel.AfterEnergyReset</c> (白花领域 / 初醒新芽) are dispatched here, i.e. after the
+///     energy reset but before <c>BeforeHandDraw</c>.
+///
+/// CombatSolver 1.1.0 removed the Rust combat kernel, so the old
+/// <c>InCombatRustKernelEligibility.AssessHostEligibility</c> patch no longer exists: every combat
+/// the solver simulates already runs in the C# HotKernel.
+/// </remarks>
 internal static class SolverCompatPatches
 {
     private static bool _applied;
@@ -50,9 +60,6 @@ internal static class SolverCompatPatches
 
         MethodInfo gate = AccessTools.Method(typeof(VanillaRootGate), nameof(VanillaRootGate.ValidateVanillaOnly))!;
         harmony.Patch(gate, prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(GatePrefix)));
-
-        MethodInfo rust = AccessTools.Method(typeof(InCombatRustKernelEligibility), nameof(InCombatRustKernelEligibility.AssessHostEligibility))!;
-        harmony.Patch(rust, prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(RustEligibilityPrefix)));
 
         MethodInfo build = AccessTools.Method(typeof(HotRootBuilder), nameof(HotRootBuilder.BuildFromLive))!;
         harmony.Patch(build, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(BuildFromLivePostfix)));
@@ -70,7 +77,10 @@ internal static class SolverCompatPatches
         harmony.Patch(targetType, prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(DynamicTargetTypePrefix)));
 
         MethodInfo resultLocation = AccessTools.Method(typeof(HotCombatEngine), nameof(HotCombatEngine.ResolveMovedCardInPlay))!;
-        harmony.Patch(resultLocation, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(ResultLocationPostfix)));
+        harmony.Patch(
+            resultLocation,
+            prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(ResultLocationPrefix)),
+            postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(ResultLocationPostfix)));
 
         // 9. HotKeywords.ToMask — custom (BaseLib [CustomEnum]) keywords have no hot-side
         //    semantics; vanilla throws ArgumentOutOfRangeException on them during card import.
@@ -113,6 +123,44 @@ internal static class SolverCompatPatches
             harmony.Patch(upgradeCard, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(UpgradeCardPostfix)));
         else
             MainFile.Logger.Warn("[Selee/SolverCompat] 未找到 HotCombatEngine.UpgradeCard(ref CombatHotState, HotRules, int, ref HotColdSidecar?)，升级关键词同步未启用。");
+
+        // 13. HotCombatEngine.TriggerAfterEnergyResetPowers — the engine only dispatches a fixed
+        //     vanilla whitelist there, so Selee powers whose live hook is AfterEnergyReset
+        //     (白花领域 / 初醒新芽) are run from this postfix. Timing matters: it must stay before
+        //     BeforeHandDraw, otherwise 愈合 stacks gained by 仁术/盛开 in the same turn setup heal
+        //     this self-damage (live: hp -Amount, 愈合 unchanged).
+        MethodInfo? energyReset = typeof(HotCombatEngine).GetMethod(
+            "TriggerAfterEnergyResetPowers",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            binder: null,
+            new[]
+            {
+                typeof(CombatHotState).MakeByRefType(),
+                typeof(HotColdSidecar).MakeByRefType(),
+                typeof(HotRules),
+                typeof(HotExecScratch),
+            },
+            modifiers: null);
+        if (energyReset != null)
+            harmony.Patch(energyReset, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(EnergyResetPostfix)));
+        else
+            MainFile.Logger.Warn("[Selee/SolverCompat] 未找到 HotCombatEngine.TriggerAfterEnergyResetPowers(ref CombatHotState, ref HotColdSidecar?, HotRules, HotExecScratch)，白花领域/初醒新芽 的回合开始自伤将失去精确时序。");
+    }
+
+    /// <summary>
+    /// Runs Selee <c>AfterEnergyReset</c> power hooks immediately after the engine's energy-reset
+    /// phase: energy is already reset and <c>BeforeHandDraw</c> has not run yet, matching
+    /// <c>CombatManager.SetupPlayerTurn</c> (AfterEnergyReset → BeforeHandDraw → draw).
+    /// </summary>
+    private static void EnergyResetPostfix(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch)
+    {
+        if (HotCombatEngine.IsOverOrEnding(in s) || scratch.NeedsChoice)
+            return;
+        SeleeSim.DispatchEnergyResetPowers(ref s, ref cold, rules, scratch);
     }
 
     /// <summary>
@@ -238,22 +286,7 @@ internal static class SolverCompatPatches
     }
 
     // =====================================================================
-    // 2. Rust kernel eligibility
-    // =====================================================================
-
-    private static bool RustEligibilityPrefix(CombatState state, ref RustKernelEligibilityResult __result)
-    {
-        if (!SolverCompatGate.HasSeleeContent(state))
-            return true; // no Selee content: keep vanilla assessment
-
-        __result = RustKernelEligibilityResult.Ineligible(
-            "selee_mod",
-            "Selee mod combat content is simulated by the C# HotKernel adaptation layer.");
-        return false;
-    }
-
-    // =====================================================================
-    // 3. Root repair after BuildFromLive
+    // 2. Root repair after BuildFromLive
     // =====================================================================
 
     /// <summary>
@@ -391,28 +424,61 @@ internal static class SolverCompatPatches
     /// GanLinHuiXiang: while GongMing is active the played card returns to hand instead of
     /// discard. Vanilla already moved it to its result pile when this postfix runs, so the
     /// recipe decides whether to move it back.
+    ///
+    /// The played card is identified by the identity captured in <see cref="ResultLocationPrefix"/>:
+    /// vanilla's step 4 moves the card out of the play zone and compacts
+    /// [Hand|Draw|Discard|Exhaust|Play] leftwards, which also shifts <c>PlayStart</c>, so
+    /// re-reading <c>PlayStart + playOffsetInPlay</c> here addresses an unrelated card
+    /// (or falls out of the array entirely). That made every result-pile adjustment a silent
+    /// no-op — e.g. 甘霖回响 stayed in the discard pile while the live game returned it to hand,
+    /// which shifted the end-of-turn shuffle pool by one card and produced 17 STATE_DIFFs on the
+    /// next SEARCH_REUSE (SLIMED_BERSERKER_NORMAL-0bdf71f1abda).
     /// </summary>
-    private static void ResultLocationPostfix(
+    private static void ResultLocationPrefix(
         ref CombatHotState s,
-        ref HotColdSidecar? cold,
-        HotRules rules,
-        HotExecScratch scratch,
-        int playOffsetInPlay)
+        int playOffsetInPlay,
+        out ResultLocationCapture __state)
     {
+        __state = default;
         int playIdx = s.PlayStart + playOffsetInPlay;
         if ((uint)playIdx >= (uint)s.TotalCardCount)
             return;
 
         ushort defId = s.Cards[playIdx].CardDefId;
-        if (defId == 0 || defId >= rules.Cards.Length)
+        if (defId == 0)
             return;
 
-        SeleeCardRecipes.SeleeCardRecipe? recipe = SeleeCardRecipes.FindByEntry(rules.Cards[defId].Entry);
+        // EnsureCardUid is exactly what ResolveMovedCardInPlay itself does first, so assigning the
+        // uid here cannot change the simulated state.
+        __state = new ResultLocationCapture(defId, HotCombatEngine.EnsureCardUid(ref s, playIdx));
+    }
+
+    private static void ResultLocationPostfix(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch,
+        ResultLocationCapture __state)
+    {
+        if (__state.CardDefId == 0 || __state.CardDefId >= rules.Cards.Length)
+            return;
+
+        SeleeCardRecipes.SeleeCardRecipe? recipe = SeleeCardRecipes.FindByEntry(rules.Cards[__state.CardDefId].Entry);
         if (recipe?.AfterMoveToResultPile == null)
             return;
 
-        recipe.AfterMoveToResultPile.Invoke(ref s, ref cold, rules, scratch, playIdx);
+        // Only rewrite the location when the played card actually landed in the discard pile:
+        // vanilla's result-location hooks (Corruption / Rebound / Feral / Nostalgia ...) may have
+        // sent it to hand / exhaust / out of combat, and then there is nothing to adjust.
+        int playedIdx = HotCombatEngine.FindCardIndexByUid(in s, HotPileKind.Discard, __state.CardUid);
+        if (playedIdx < 0)
+            return;
+
+        recipe.AfterMoveToResultPile.Invoke(ref s, ref cold, rules, scratch, playedIdx);
     }
+
+    /// <summary>Played card identity captured before the engine moves it out of the play pile.</summary>
+    private readonly record struct ResultLocationCapture(ushort CardDefId, ushort CardUid);
 }
 
 /// <summary>

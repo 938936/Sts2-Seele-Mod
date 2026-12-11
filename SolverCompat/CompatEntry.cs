@@ -6,44 +6,59 @@ using HarmonyLib;
 namespace Selee.SeleeCode.SolverCompat;
 
 /// <summary>
-/// Entry point of the optional <c>Selee.SolverCompat.dll</c> assembly.
+/// Entry point of the standalone solver-compat mod (<c>Selee.SolverCompat.dll</c>).
 ///
-/// This assembly is compiled only when CombatSolver.dll was present on the build machine and is
-/// loaded by <see cref="SolverCompatBootstrap"/> at runtime only after the solver mod is actually
-/// loaded (installed + enabled). Selee.dll itself has no compile-time reference to CombatSolver,
-/// so the game's mod loader / BaseLib / RitsuLib can always enumerate and reflect over Selee.dll
-/// even when the solver is absent (see docs/求解器适配记录.md §4.10).
+/// This assembly references CombatSolver and is shipped as its own mod whose manifest depends on
+/// Selee and CombatSolver (see <see cref="SolverCompatInit"/>), so the game only loads it when both
+/// are installed and enabled. Selee.dll itself has no compile-time reference to CombatSolver, so the
+/// game's mod loader / BaseLib / RitsuLib can always enumerate and reflect over Selee.dll even when
+/// the solver is absent (see docs/求解器适配记录.md §4.10).
 /// </summary>
 public static class CompatEntry
 {
     private static bool _installed;
 
-    /// <summary>Called through reflection from <see cref="SolverCompatBootstrap"/>.</summary>
+    /// <summary>Called from <see cref="SolverCompatInit"/> once the game loaded this mod.</summary>
     public static void Install()
     {
         if (_installed)
             return;
         _installed = true;
 
-        if (!VerifySeams())
-        {
-            MainFile.Logger.Warn(
-                "[Selee/SolverCompat] 求解器版本与适配层不匹配（缺少预期的内部接口），已跳过适配。" +
-                "希儿mod将继续正常运行，但求解器不会为希儿的战斗提供路线计算。");
-            _installed = false;
-            return;
-        }
-
+        // Everything below depends on CombatSolver's internal API surface, which changes between
+        // solver releases. A build compiled against an older solver can fail *before* any of our
+        // code runs (the JIT resolves `typeof(...)` of a removed type, so a try/catch inside
+        // VerifySeams never gets a chance). Catch here so a version drift only disables the layer
+        // with a warning instead of surfacing a mod-initializer exception.
         try
         {
+            if (!VerifySeams())
+            {
+                MainFile.Logger.Warn(
+                    "[Selee/SolverCompat] 求解器版本与适配层不匹配（缺少预期的内部接口），已跳过适配。" +
+                    "希儿mod将继续正常运行，但求解器不会为希儿的战斗提供路线计算。");
+                _installed = false;
+                return;
+            }
+
             RegisterContent();
             SolverCompatPatches.Apply(new Harmony($"{MainFile.ModId}.SolverCompat"));
             MainFile.Logger.Info("[Selee/SolverCompat] 战斗路线求解器适配层安装成功：希儿的卡牌、能力与遗物已接入求解器模拟。");
         }
+        catch (Exception ex) when (ex is TypeLoadException or FileNotFoundException or FileLoadException
+                                       or MissingMemberException or BadImageFormatException)
+        {
+            // Typical shape: CombatSolver.dll was updated (types/members renamed or removed) but the
+            // compat package was built against the previous version.
+            _installed = false;
+            MainFile.Logger.Warn(
+                $"[Selee/SolverCompat] 适配层与当前战斗路线求解器版本不兼容（{ex.GetType().Name}: {ex.Message}），已自动禁用。" +
+                "希儿本体与求解器本身不受影响；更新希儿的求解器兼容包或求解器到匹配版本后即可恢复。");
+        }
         catch (Exception ex)
         {
             _installed = false;
-            MainFile.Logger.Error($"[Selee/SolverCompat] stage=install exception={ex}");
+            MainFile.Logger.Warn($"[Selee/SolverCompat] stage=install exception={ex}");
             MainFile.Logger.Warn("[Selee/SolverCompat] 适配层安装失败，已自动禁用。");
         }
     }
@@ -101,11 +116,11 @@ public static class CompatEntry
             CheckName(typeof(HotCombatEngine), "GetEffectiveCardTargetType");
             CheckName(typeof(HotCombatEngine), "ResolveMovedCardInPlay");
             CheckName(typeof(HotCombatEngine), "UpgradeCard");
+            CheckName(typeof(HotCombatEngine), "TriggerAfterEnergyResetPowers");
             CheckName(typeof(HotCombatEngine), "IsOverOrEnding");
             CheckName(typeof(HotCombatEngine), "IsValidEnemyTarget");
             CheckName(typeof(HotRootBuilder), "BuildFromLive");
             CheckName(typeof(HotImportSupport), "IsSemanticVar");
-            CheckName(typeof(InCombatRustKernelEligibility), "AssessHostEligibility");
             CheckName(typeof(HotRelics), "DispatchRelicHook");
 
             if (AccessTools.TypeByName("CombatSolver.HotKernel.HotRootBuilder+BuilderContext") == null)

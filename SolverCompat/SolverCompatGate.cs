@@ -22,16 +22,15 @@ internal static class SolverCompatGate
     private static readonly Assembly SeleeAssembly = typeof(MainFile).Assembly;
     private static readonly Assembly? BaseLibAssembly = typeof(BaseLib.Abstracts.CustomCardModel).Assembly;
 
-    /// <summary>Set when the last validation saw Selee content (used by the Rust-kernel gate patch).</summary>
+    /// <summary>Set when the last validation saw Selee content (diagnostics / future hooks).</summary>
     [ThreadStatic]
     private static bool t_lastRootHadSeleeContent;
 
     public static bool LastRootHadSeleeContent => t_lastRootHadSeleeContent;
 
     /// <summary>
-    /// Standalone scan (independent of <see cref="Validate"/>) used by the Rust-kernel eligibility
-    /// patch: returns true when this combat contains any model authored by the Selee assembly.
-    /// The Rust kernel only knows vanilla content, so Selee combats always route to the C# HotKernel.
+    /// Standalone scan (independent of <see cref="Validate"/>) usable by other solver hooks that
+    /// need to know whether this combat contains any model authored by the Selee assembly.
     /// </summary>
     public static bool HasSeleeContent(CombatState state)
     {

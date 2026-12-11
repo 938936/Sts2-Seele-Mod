@@ -64,13 +64,18 @@ internal delegate void SeleeRelicHook<TArgs>(
 /// <summary>Dynamic TargetType resolution (e.g. XingRuDaoGe while GongMing).</summary>
 internal delegate TargetType SeleeTargetTypeResolver(in CombatHotState s, HotRules rules);
 
-/// <summary>Called after the played card reached its result pile (e.g. GanLinHuiXiang).</summary>
+/// <summary>
+/// Called after the played card reached its result pile (e.g. GanLinHuiXiang).
+/// <c>resultIdx</c> is the played card's current index inside the discard pile — the engine has
+/// already moved it there and the pile layout shifted, so the old play-zone offset is useless.
+/// The callback only runs when the card really landed in the discard pile.
+/// </summary>
 internal delegate void SeleeResultPileAdjuster(
     ref CombatHotState s,
     ref HotColdSidecar? cold,
     HotRules rules,
     HotExecScratch scratch,
-    int playIdx);
+    int resultIdx);
 
 // ============================================================================
 // Shared simulation helpers for Selee's keyword mechanics (叠加 / 共鸣 / 星环).
@@ -283,6 +288,40 @@ internal static class SeleeSim
         }
 
         SeleeCardRecipes.OnDieJiaTriggerCards(ref s, ref cold, rules, scratch, triggerCardIdx);
+    }
+
+    /// <summary>
+    /// STS2 <c>Hook.AfterEnergyReset</c> slot (CombatManager.SetupPlayerTurn: energy reset →
+    /// <c>AfterEnergyReset</c> → <c>BeforeHandDraw</c> → draw → <c>AfterSideTurnStart</c>).
+    /// CombatSolver only dispatches a hard-coded vanilla power/relic whitelist in
+    /// <c>HotCombatEngine.TriggerAfterEnergyResetPowers</c>, so the compat patch runs this right
+    /// after it — still before <c>BeforeHandDraw</c>, which matters whenever a turn-start effect
+    /// gains 愈合/格挡 that must not react to this self-damage.
+    /// </summary>
+    public static void DispatchEnergyResetPowers(
+        ref CombatHotState s,
+        ref HotColdSidecar? cold,
+        HotRules rules,
+        HotExecScratch scratch)
+    {
+        if (HotCombatEngine.IsOverOrEnding(in s) || scratch.NeedsChoice)
+            return;
+
+        int powerCount = s.PowerCount;
+        for (int i = 0; i < powerCount; i++)
+        {
+            if (scratch.NeedsChoice || HotCombatEngine.IsOverOrEnding(in s))
+                return;
+            if (i >= s.PowerCount || s.Powers[i].Amount == 0)
+                continue;
+
+            ushort defId = s.Powers[i].PowerDefId;
+            if (defId == 0 || defId >= rules.Powers.Length)
+                continue;
+
+            SeleePowerRecipes.SeleePowerRecipe? recipe = SeleePowerRecipes.FindByEntry(rules.Powers[defId].Entry);
+            recipe?.OnEnergyReset?.Invoke(ref s, ref cold, rules, scratch, i, defId, -1, false);
+        }
     }
 
     /// <summary>

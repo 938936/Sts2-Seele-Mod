@@ -1,0 +1,78 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!--
+      离线验证宿主：直接驱动 CombatSolver 的 HotKernel（开发分支构建）+ 本 mod 的
+      SolverCompat 配方/补丁，在合成战斗根上跑“玩家回合开始”序列，不需要启动游戏。
+
+      用途：验证回合开始的钩子时序（AfterEnergyReset → BeforeHandDraw → 抽牌 →
+      AfterSideTurnStart）与实机一致，见 docs/求解器适配记录.md §4.12。
+
+      路径来源：
+        $(Sts2DataDir)            sts2.dll / GodotSharp.dll / 0Harmony.dll
+        $(ModsPath)               找不到 BaseLib.dll 时的回退搜索根
+        $(SolverDevDll)           开发分支求解器 DLL（默认 CombatSolver-RetainRandom 的 Release 产物）
+        $(SeleeBuildDll)          本 mod 主程序集（含能力模型类型，供配方 typeof 使用）
+        $(SeleeCompatBuildDll)    本 mod 的求解器适配卫星程序集
+    -->
+    <Import Project="..\..\Sts2PathDiscovery.props"/>
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net9.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <AssemblyName>SeleeSolverOfflineTest</AssemblyName>
+        <RootNamespace>Selee.SolverOfflineTest</RootNamespace>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+        <GenerateDocumentationFile>false</GenerateDocumentationFile>
+        <NoWarn>$(NoWarn);MSB3270;CS0436</NoWarn>
+    </PropertyGroup>
+
+    <PropertyGroup>
+        <!--
+          The compat layer is compiled against $(ModsPath)CombatSolver\CombatSolver.dll (the same
+          DLL the mod project references), so use it by default. A dev-branch build
+          (CombatSolver-RetainRandom) is only usable when it was rebuilt to the same assembly
+          version; pass /p:SolverDevDll=... explicitly in that case.
+        -->
+        <SolverDevDll Condition="'$(SolverDevDll)' == '' and Exists('$(ModsPath)CombatSolver\CombatSolver.dll')">$(ModsPath)CombatSolver\CombatSolver.dll</SolverDevDll>
+        <SolverDevDll Condition="'$(SolverDevDll)' == '' and Exists('$(MSBuildThisFileDirectory)..\..\..\..\CombatSolver-RetainRandom\.godot\mono\temp\bin\Release\CombatSolver.dll')">$(MSBuildThisFileDirectory)..\..\..\..\CombatSolver-RetainRandom\.godot\mono\temp\bin\Release\CombatSolver.dll</SolverDevDll>
+        <SeleeBuildDll>$(MSBuildThisFileDirectory)..\..\.godot\mono\temp\bin\Debug\Selee.dll</SeleeBuildDll>
+        <SeleeCompatBuildDll>$(MSBuildThisFileDirectory)..\..\SolverCompat\bin\Debug\net9.0\Selee.SolverCompat.dll</SeleeCompatBuildDll>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <AssemblyMetadata Include="Sts2DataDir" Value="$(Sts2DataDir)"/>
+        <AssemblyMetadata Include="ModsPath" Value="$(ModsPath)"/>
+        <AssemblyMetadata Include="SolverDll" Value="$(SolverDevDll)"/>
+        <AssemblyMetadata Include="SeleeDll" Value="$(SeleeBuildDll)"/>
+        <AssemblyMetadata Include="SeleeCompatDll" Value="$(SeleeCompatBuildDll)"/>
+    </ItemGroup>
+
+    <ItemGroup Condition="Exists('$(Sts2DataDir)')">
+        <Reference Include="0Harmony">
+            <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="sts2">
+            <HintPath>$(Sts2DataDir)/sts2.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+        <Reference Include="GodotSharp">
+            <HintPath>$(Sts2DataDir)/GodotSharp.dll</HintPath>
+            <Private>false</Private>
+        </Reference>
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(SolverDevDll)' != '' and Exists('$(SolverDevDll)')">
+        <Reference Include="CombatSolver">
+            <HintPath>$(SolverDevDll)</HintPath>
+            <Private>true</Private>
+        </Reference>
+        <Publicize Include="CombatSolver" IncludeVirtualMembers="false" IncludeCompilerGeneratedMembers="false"/>
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Krafs.Publicizer" Version="2.3.0" PrivateAssets="All"/>
+    </ItemGroup>
+</Project>

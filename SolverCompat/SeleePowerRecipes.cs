@@ -33,6 +33,15 @@ internal static class SeleePowerRecipes
         public SeleePowerHook<HotHookArgs>? Hook;
         public SeleePowerEvent? OnDieJiaTrigger;
         public SeleePowerEvent? OnGongMingTrigger;
+
+        /// <summary>
+        /// Live <c>AbstractModel.AfterEnergyReset</c> slot. The engine has no hook bit for it, so the
+        /// compat layer runs these right after <c>HotCombatEngine.TriggerAfterEnergyResetPowers</c>
+        /// (energy already reset, <c>BeforeHandDraw</c> not yet dispatched) — see
+        /// SolverCompatPatches.EnergyResetPostfix. <c>powerDefId</c>/<c>triggerCardIdx</c> are passed
+        /// for symmetry with the other Selee events; <c>triggerCardIdx</c> is always -1 here.
+        /// </summary>
+        public SeleePowerEvent? OnEnergyReset;
     }
 
     private static readonly Dictionary<Type, SeleePowerRecipe> ByType = new();
@@ -154,10 +163,19 @@ internal static class SeleePowerRecipes
         // 简并动能: the owner's card-sourced powered attacks deal x2 damage; each played Attack
         // card consumes one stack and fires the GongMing event; hitting 0 inside a burst removes
         // 星环爆发.
+        //
+        // 消耗必须复刻实机的"先登记后结算"语义 (JianBingDongNengPower.cs:43-65): BeforeCardPlayed
+        // 只在 `Amount > 0` 时把这张牌记进 HashSet，AfterCardPlayed 只对登记过的牌扣层并触发共鸣。
+        // 也就是说——**在同一张牌的结算过程中才获得简并动能时（例如 斩放 → 星环能级≥100 → 星环爆发
+        // → +6 简并动能），这张牌自己不吃掉新获得的那层，也不触发共鸣**。实机第 7 回合正是这样：
+        // 斩放后简并动能 6，斩放自身不扣、不共鸣；求解器却把它扣成 5 并触发共鸣，星环爆发多抽 1 张，
+        // 于是回合末手牌/弃牌/抽牌堆全部偏移（第 8 回合 SEARCH_REUSE_MISS H/D/C + P[3] 共 14 条
+        // STATE_DIFF），重算后预计战损 18 → 24、全自动以 worse_recalculation 暂停。
+        // Aux0 作为"已登记未结算的攻击次数"计数器（嵌套 AutoPlay 也能正确配对）。
         Add(new SeleePowerRecipe
         {
             PowerType = typeof(JianBingDongNengPower),
-            HookMask = HotHookMask.ModifyDamageMultiplicative | HotHookMask.AfterCardPlayed,
+            HookMask = HotHookMask.BeforeCardPlayed | HotHookMask.ModifyDamageMultiplicative | HotHookMask.AfterCardPlayed,
             SetupWeight = 20,
             Hook = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotHookMask hook, int powerIdx, HotPowerDef def, ref HotHookArgs args) =>
             {
@@ -167,6 +185,19 @@ internal static class SeleePowerRecipes
                         if (args.ActorSlot != s.Powers[powerIdx].OwnerSlot || !args.IsPoweredAttack || args.CardDefId == 0)
                             return;
                         args.DecimalMultiplier *= PowerVar(def, s.Powers[powerIdx], "DamageMultiplier", 2m);
+                        break;
+
+                    case HotHookMask.BeforeCardPlayed:
+                        // 实机登记条件：本方攻击牌 + 登记时 Amount > 0。
+                        if (s.Powers[powerIdx].OwnerSlot != 0)
+                            return;
+                        if (args.CardDefId == 0 || args.CardDefId >= rules.Cards.Length)
+                            return;
+                        if (rules.Cards[args.CardDefId].Type != CardType.Attack)
+                            return;
+                        if (s.Powers[powerIdx].Amount <= 0)
+                            return;
+                        s.Powers[powerIdx].Aux0++;
                         break;
 
                     case HotHookMask.AfterCardPlayed:
@@ -179,11 +210,16 @@ internal static class SeleePowerRecipes
                             return;
 
                         int idx = HotCombatEngine.FindPowerIndex(in s, 0, def.DefId);
-                        if (idx < 0 || s.Powers[idx].Amount <= 0)
+                        if (idx < 0)
                             return;
+                        // 未登记 = 打出这张牌时还没有简并动能（典型：这张牌自己创造了层数）→ 不扣层、不共鸣。
+                        if (s.Powers[idx].Aux0 <= 0)
+                            return;
+                        s.Powers[idx].Aux0--;
 
                         int before = s.Powers[idx].Amount;
-                        HotCombatEngine.SetPowerAmount(ref s, rules, 0, def.DefId, before - 1);
+                        if (before > 0)
+                            HotCombatEngine.SetPowerAmount(ref s, rules, 0, def.DefId, before - 1);
                         SeleeSim.GongMingTrigger(ref s, ref cold, rules, scratch, args.CardIdx, fromAttackCard: true);
                         if (before - 1 <= 0 && SeleeSim.HasPower(in s, rules, 0, typeof(XingHuanBaoFaPower)))
                             SeleeSim.RemovePower(ref s, ref cold, rules, scratch, 0, typeof(XingHuanBaoFaPower));
@@ -595,52 +631,43 @@ internal static class SeleePowerRecipes
         // Turn-start / sustain powers
         // ====================================================================
 
-        // 白花领域: +Amount max energy (ModifyMaxEnergy) and turn start loses Amount HP.
-        // The max-energy half is exact: the live power overrides ModifyMaxEnergy, and
+        // 白花领域: +Amount max energy (ModifyMaxEnergy) and, at the exact STS2 AfterEnergyReset slot,
+        // loses Amount HP. The max-energy half is exact: the live power overrides ModifyMaxEnergy, and
         // PlayerCombatState.MaxEnergy is a dynamic query over it, so at every energy reset
         // Energy = base + Amount. The engine dispatches ModifyMaxEnergy in exactly that slot
         // (Turn.SetupPlayerTurn: ModifyMaxEnergy -> Energy reset -> AfterEnergyReset), so the
         // same "+Amount starting energy" falls out of the search.
-        // The HP loss (AfterEnergyReset) has no engine hook slot and stays approximated by
-        // AfterSideTurnStart — dispatched in the post-draw "remaining listeners" phase, a
-        // small ordering deviation (live: right after the energy reset, before the draw).
+        //
+        // The HP loss MUST stay in the AfterEnergyReset slot (OnEnergyReset), not AfterSideTurnStart:
+        // 愈合 (YuHePower) heals unblocked damage the player receives *on their own turn*, and the
+        // live order is AfterEnergyReset -> BeforeHandDraw (仁术 gains 愈合) -> draw -> AfterSideTurnStart.
+        // Dispatching this damage post-draw made the freshly gained 愈合 stacks eat it (hp +1,
+        // 愈合 -1) → SEARCH_REUSE_MISS turn=4 hp expected={39} actual={38},
+        // P expected={SELEE-YU_HE_POWER=2} actual={3}.
         Add(new SeleePowerRecipe
         {
             PowerType = typeof(BaiHuaLingYuPower),
-            HookMask = HotHookMask.ModifyMaxEnergy | HotHookMask.AfterSideTurnStart,
+            HookMask = HotHookMask.ModifyMaxEnergy,
             SetupWeight = 18,
             CanHealPlayer = false,
+            OnEnergyReset = LoseHpAtEnergyReset,
             Hook = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotHookMask hook, int powerIdx, HotPowerDef def, ref HotHookArgs args) =>
             {
-                switch (hook)
-                {
-                    case HotHookMask.ModifyMaxEnergy:
-                        // Live override: only the power's owner gains the bonus.
-                        if (s.Powers[powerIdx].OwnerSlot != 0)
-                            return;
-                        args.MaxEnergy += s.Powers[powerIdx].Amount;
-                        break;
-
-                    case HotHookMask.AfterSideTurnStart:
-                        if (args.Side != HotCombatSide.Player || s.Powers[powerIdx].OwnerSlot != 0)
-                            return;
-                        HotCombatEngine.DealDamageInternal(ref s, ref cold, rules, scratch, dealerSlot: 0, targetSlot: 0, baseDamage: s.Powers[powerIdx].Amount, isPoweredAttack: false, isUnblockable: true, cardIdx: -1, cardDefId: 0);
-                        break;
-                }
+                // Live override: only the power's owner gains the bonus.
+                if (hook != HotHookMask.ModifyMaxEnergy || s.Powers[powerIdx].OwnerSlot != 0)
+                    return;
+                args.MaxEnergy += s.Powers[powerIdx].Amount;
             },
         });
 
-        // 初醒新芽: turn start takes Amount unblockable unpowered damage.
+        // 初醒新芽: at the STS2 AfterEnergyReset slot (before BeforeHandDraw / the hand draw), takes
+        // Amount unblockable unpowered damage — same slot discipline as 白花领域 above, so that a
+        // 愈合 stack gained later in the turn setup cannot retroactively heal this hit.
         Add(new SeleePowerRecipe
         {
             PowerType = typeof(ChuXingXinYaPower),
-            HookMask = HotHookMask.AfterSideTurnStart,
-            Hook = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotHookMask hook, int powerIdx, HotPowerDef def, ref HotHookArgs args) =>
-            {
-                if (hook != HotHookMask.AfterSideTurnStart || args.Side != HotCombatSide.Player)
-                    return;
-                HotCombatEngine.DealDamageInternal(ref s, ref cold, rules, scratch, dealerSlot: 0, targetSlot: 0, baseDamage: s.Powers[powerIdx].Amount, isPoweredAttack: false, isUnblockable: true, cardIdx: -1, cardDefId: 0);
-            },
+            HookMask = HotHookMask.None,
+            OnEnergyReset = LoseHpAtEnergyReset,
         });
 
         // 盛开，不惧凋零: draw +DrawCount (Aux0) on every hand draw; turn start gains 愈合(Amount).
@@ -887,8 +914,15 @@ internal static class SeleePowerRecipes
         // ====================================================================
 
         // 仁术: turn start exhausts one chosen draw-pile card and gains 愈合(Amount) (doubled for
-        // Status/Curse). Simulation lets the search pick the card via the native choice system;
-        // with an empty draw pile the 愈合 grant still applies.
+        // Status/Curse). Simulation lets the search pick the card via the native choice system.
+        //
+        // 空抽牌堆 = 整段效果连愈合一起不发生：实机 RenShuPower.BeforeHandDraw 第二行就是
+        // `if (PileType.Draw.GetPile(Owner.Player).Cards.Count == 0) return;`（在 Flash / 选牌 /
+        // 施加愈合之前）。而 STS2 的回合开始抽牌才会在抽牌堆为空时把弃牌堆洗进来
+        // （CombatManager.SetupPlayerTurn: Hook.BeforeHandDraw → CardPileCmd.Draw），所以"弃牌堆刚
+        // 攒满、抽牌堆已抽空"的那一回合仁术必然空过。这里必须同样空过；此前无条件给愈合会让
+        // 模拟多出一份 SELEE-YU_HE_POWER（问题包 CombatSolver-1.0.9-QUEEN_BOSS-bcd83c6882f5：
+        // SEARCH_REUSE_MISS turn=4 P[10] expected={0:SELEE-YU_HE_POWER=3} actual 无该能力的连带位移）。
         Add(new SeleePowerRecipe
         {
             PowerType = typeof(RenShuPower),
@@ -899,21 +933,22 @@ internal static class SeleePowerRecipes
                 if (hook != HotHookMask.BeforeHandDraw || s.Powers[powerIdx].OwnerSlot != 0)
                     return;
 
+                // 抽牌堆为空 → 不消耗、不给愈合（洗牌发生在随后的 DrawCards 里，不是现在）。
+                if (s.DrawCount == 0)
+                    return;
+
                 int amount = s.Powers[powerIdx].Amount;
                 int yuhe = amount;
-                if (s.DrawCount > 0)
+                if (!HotCombatEngine.TrySelectMandatorySingleCard(ref s, rules, scratch, HotPileKind.Draw, HotChoiceKind.DrawPile, def.DefId, HotCustomCardId.None, out int idx, cold))
+                    return; // choice branch pending
+                if (idx >= 0)
                 {
-                    if (!HotCombatEngine.TrySelectMandatorySingleCard(ref s, rules, scratch, HotPileKind.Draw, HotChoiceKind.DrawPile, def.DefId, HotCustomCardId.None, out int idx, cold))
-                        return; // choice branch pending
-                    if (idx >= 0)
+                    ushort exhaustedDef = s.Cards[idx].CardDefId;
+                    HotCombatEngine.ExhaustCard(ref s, ref cold, rules, scratch, idx, causedByEthereal: false);
+                    if (exhaustedDef > 0 && exhaustedDef < rules.Cards.Length
+                        && rules.Cards[exhaustedDef].Type is CardType.Status or CardType.Curse)
                     {
-                        ushort exhaustedDef = s.Cards[idx].CardDefId;
-                        HotCombatEngine.ExhaustCard(ref s, ref cold, rules, scratch, idx, causedByEthereal: false);
-                        if (exhaustedDef > 0 && exhaustedDef < rules.Cards.Length
-                            && rules.Cards[exhaustedDef].Type is CardType.Status or CardType.Curse)
-                        {
-                            yuhe *= 2;
-                        }
+                        yuhe *= 2;
                     }
                 }
                 SeleeSim.ApplySeleePower(ref s, ref cold, rules, scratch, 0, typeof(YuHePower), yuhe, isCardSource: false);
@@ -977,6 +1012,28 @@ internal static class SeleePowerRecipes
     // ========================================================================
     // Shared handler pieces
     // ========================================================================
+
+    /// <summary>
+    /// <c>AbstractModel.AfterEnergyReset</c> damage for player powers (白花领域 / 初醒新芽):
+    /// unblockable, unpowered self-damage equal to the power's stacks, fired right after the energy
+    /// reset and before <c>BeforeHandDraw</c> — exactly <c>CreatureCmd.Damage(owner, Amount,
+    /// Unblockable | Unpowered)</c> in <c>BaiHuaLingYuPower.cs:29-35</c> /
+    /// <c>ChuXingXinYaPower.cs:15-22</c>.
+    /// </summary>
+    private static void LoseHpAtEnergyReset(ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, int powerIdx, ushort powerDefId, int triggerCardIdx, bool fromAttackCard)
+    {
+        if (s.Powers[powerIdx].OwnerSlot != 0 || s.Powers[powerIdx].Amount <= 0)
+            return;
+        HotCombatEngine.DealDamageInternal(
+            ref s, ref cold, rules, scratch,
+            dealerSlot: 0,
+            targetSlot: 0,
+            baseDamage: s.Powers[powerIdx].Amount,
+            isPoweredAttack: false,
+            isUnblockable: true,
+            cardIdx: -1,
+            cardDefId: 0);
+    }
 
     /// <summary>"下回合" powers: convert into the target power and remove self at the player's turn start.</summary>
     private static void NextTurnConvert<TTarget>(ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotHookMask hook, int powerIdx, HotPowerDef def, ref HotHookArgs args)
