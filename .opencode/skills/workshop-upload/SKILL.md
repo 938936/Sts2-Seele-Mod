@@ -199,6 +199,7 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 | `求解器兼容包缺少 mod_id.txt` 警告 | 首次发布兼容包（新工坊物品）：确认要新建后加 `-AllowNewCompatItem`。 |
 | 上传成功但工坊内容缺失 | 检查 `content\` 是否有 dll/json/pck；不要手动编辑 `content\`，让 publish 重新同步。 |
 | 上传到最后一步卡住、日志停在 `k_EItemUpdateStatusCommittingChanges`，最后 `k_EResultTimeout` | ModUploader 等待 `SubmitItemUpdateResult_t` 的已知问题，**内容已提交成功**。脚本会等 `-CommitGraceSeconds` 后结束进程继续下一个 mod，并以工坊页面是否更新为准。 |
+| 上传结束报「希儿本体上传失败」，兼容包完全没开始传 | 上传器把日志整块刷盘，一次读取里可能同时出现 `CommittingChanges` 与结尾的 `k_EResultTimeout`；旧脚本先因 `Error` 跳出，漏记 `CommittingChanges` 就误判失败。已在 `Invoke-WorkshopUpload` 中改为先记提交点、再判失败（内容 100% 也算已提交）。遇到时用 `-SkipBuild -CommitGraceSeconds 15` 重跑即可。 |
 | 新建工坊条目后 Required Items 为空 | 超时路径下 Uploader 没执行到依赖写入：到工坊页面手动添加（兼容包：Selee 3747690864 / CombatSolver 3790899961）。游戏内加载只看 manifest 依赖，不影响功能。 |
 | 兼容包工坊 ID 丢了 | 超时路径下 Uploader 不写 `mod_id.txt`：脚本会从 `mod-uploader.log` 的 `with item ID <id>` 自动补写；若仍缺失，去工坊「我的物品」找对应条目并手填。 |
 | 工坊页面没有更新说明 | `workshop.json` 的 `changeNote` 为空或被覆盖；用 `-ChangeNote` 明确传入。 |

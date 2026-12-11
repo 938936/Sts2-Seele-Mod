@@ -166,12 +166,15 @@ function Invoke-WorkshopUpload {
         }
 
         if ($text -match 'Successfully uploaded') { break }
-        if ($text -match 'Error occurred while uploading') { break }
 
+        # 必须先判定“已进入 CommittingChanges”，再看失败标记：上传器的输出是缓冲整块刷盘的，
+        # 一次读取里可能同时出现 CommittingChanges 与结尾的 Error/Timeout。若先因 Error 跳出，
+        # $commitAt 仍是 $null，后面就会把“内容已提交但状态查询超时”误判为上传失败并中断后续 mod。
         if (-not $commitAt -and $text -match 'k_EItemUpdateStatusCommittingChanges') {
             $commitAt = Get-Date
             Write-Host "    （内容已提交，等待 Steam 返回最终状态；若卡住将在 ${CommitGraceSeconds}s 后结束进程）" -ForegroundColor DarkGray
         }
+        if ($text -match 'Error occurred while uploading') { break }
         if ($commitAt -and ((Get-Date) - $commitAt).TotalSeconds -ge $CommitGraceSeconds) { break }
 
         if ($proc.HasExited) {
@@ -215,7 +218,9 @@ function Invoke-WorkshopUpload {
         $status = 'ok'
         $message = '上传完成（Steam 已确认）'
     }
-    elseif ($commitAt -and ($killed -or $text -match 'k_EItemUpdateStatusInvalid' -or $text -match 'k_EResultTimeout')) {
+    elseif ($commitAt -and ($killed -or $text -match 'k_EItemUpdateStatusInvalid' -or $text -match 'k_EResultTimeout' -or $text -match 'byte processed: \d+/\d+ \(100\.00%\)')) {
+        # 内容已进入 CommittingChanges（上传器把 100% 的内容交给 Steam 后才走到这一步），
+        # 结尾的 Error/Timeout 只是最终状态查询失败，不代表内容没提交。
         $ok = $true
         $status = 'timeout'
         $message = '内容已提交成功，但 Steam 最终状态查询卡住/超时（上传内容不受影响）'
