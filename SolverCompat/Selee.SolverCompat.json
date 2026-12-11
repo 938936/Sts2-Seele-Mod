@@ -1,0 +1,20 @@
+{
+  "id": "Selee.SolverCompat",
+  "name": "希儿 - 战斗路线求解器兼容包",
+  "author": "EthanPhelps",
+  "description": "让战斗路线求解器（CombatSolver）可以为希儿的卡牌、能力与遗物建模并自动执行战斗路线。\n适配求解器版本 v1.1.0+",
+  "version": "v1.1.16",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [
+    {
+      "id": "Selee",
+      "min_version": "v1.1.16"
+    },
+    {
+      "id": "CombatSolver",
+      "min_version": "1.1.0"
+    }
+  ],
+  "affects_gameplay": true
+}

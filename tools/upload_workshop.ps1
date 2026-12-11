@@ -6,9 +6,13 @@
 .DESCRIPTION
     - 默认先关闭游戏（否则 Selee.dll 被占用无法构建），再执行 dotnet publish -c Release。
     - publish 会导出 .pck，并通过 Selee.csproj 的 CopyToWorkshopOnBuild / GodotPublish
-      把 Selee.dll、Selee.json、Selee.pdb、Selee.pck、Selee.SolverCompat.*、更新日志.md
+      把 Selee.dll、Selee.json、Selee.pdb、Selee.pck、更新日志.md
       自动同步到 upload/SeeleMod/content，脚本只做校验，不再手工拷贝。
+    - 求解器兼容包（Selee.SolverCompat）自 2026-12 创意工坊规范起是**独立工坊条目**：
+      构建把 Selee.SolverCompat.dll/.pdb/.json 同步到 upload/SeeleSolverCompat/content，
+      本脚本在希儿本体上传成功后接着上传它（可用 -SkipCompat 跳过）。
     - 校验 Selee.json 与 content/Selee.json 的版本号一致（避免上传旧 DLL）。
+    - 校验求解器兼容包清单版本 = 希儿本体版本，且它对 Selee 的 min_version 也是本体版本。
     - 可选写入 changeNote / visibility 到 workshop.json。
     - 调用 upload/ModUploader.exe upload -w SeeleMod 上传工作区。
 
@@ -26,6 +30,12 @@
 
 .PARAMETER AllowNewItem
     允许在 mod_id.txt 缺失时新建工坊物品。默认拒绝，防止误建重复物品。
+
+.PARAMETER SkipCompat
+    只处理希儿本体，不校验/上传求解器兼容包（紧急只修本体时使用）。
+
+.PARAMETER AllowNewCompatItem
+    允许求解器兼容包工作区在 mod_id.txt 缺失时新建工坊物品（首次发布时使用一次）。
 
 .PARAMETER NoUpload
     只 publish 并校验，不调用 ModUploader。
@@ -45,6 +55,8 @@ param(
     [ValidateSet('private', 'public', 'unlisted', 'friends_only')]
     [string]$Visibility,
     [switch]$AllowNewItem,
+    [switch]$SkipCompat,
+    [switch]$AllowNewCompatItem,
     [switch]$NoUpload
 )
 
@@ -65,6 +77,16 @@ $assetsDir = Join-Path $repoRoot 'Selee'
 $contentManifest = Join-Path $contentDir 'Selee.json'
 $contentDll = Join-Path $contentDir 'Selee.dll'
 $contentPck = Join-Path $contentDir 'Selee.pck'
+
+# 求解器兼容包：独立工坊条目（依赖 Selee + CombatSolver）
+$compatWorkspace = Join-Path $uploadRoot 'SeeleSolverCompat'
+$compatContentDir = Join-Path $compatWorkspace 'content'
+$compatWorkshopJsonPath = Join-Path $compatWorkspace 'workshop.json'
+$compatPreviewImage = Join-Path $compatWorkspace 'image.png'
+$compatModIdPath = Join-Path $compatWorkspace 'mod_id.txt'
+$compatManifestPath = Join-Path $repoRoot 'SolverCompat\Selee.SolverCompat.json'
+$compatContentManifest = Join-Path $compatContentDir 'Selee.SolverCompat.json'
+$compatContentDll = Join-Path $compatContentDir 'Selee.SolverCompat.dll'
 
 function Write-Step([string]$message) {
     Write-Host "==> $message" -ForegroundColor Cyan
@@ -153,6 +175,46 @@ if ($ChangeNote -or $Visibility) {
     [System.IO.File]::WriteAllText($workshopJsonPath, $json, [System.Text.UTF8Encoding]::new($false))
 }
 
+# 4b. 求解器兼容包（独立工坊条目）校验：版本必须与希儿本体一致
+$compatReady = $false
+if ($SkipCompat) {
+    Write-Step '（-SkipCompat）本次不校验/上传求解器兼容包'
+}
+elseif (-not (Test-Path -LiteralPath $compatWorkspace)) {
+    Write-Warn "找不到求解器兼容包工作区 $compatWorkspace，本次只上传希儿本体。"
+}
+else {
+    foreach ($required in @($compatWorkshopJsonPath, $compatPreviewImage)) {
+        if (-not (Test-Path -LiteralPath $required)) {
+            throw "求解器兼容包工作区缺少 $required。"
+        }
+    }
+    if (-not (Test-Path -LiteralPath $compatContentDll)) {
+        throw "求解器兼容包 content 中没有 Selee.SolverCompat.dll：$compatContentDll。构建时未找到 CombatSolver.dll 时不会产出该包。"
+    }
+    if (-not (Test-Path -LiteralPath $compatContentManifest)) {
+        throw "求解器兼容包 content 中没有 Selee.SolverCompat.json：$compatContentManifest。请重新 publish。"
+    }
+    if ((Get-Item -LiteralPath $compatPreviewImage).Length -ge 1MB) {
+        throw "求解器兼容包封面 $compatPreviewImage 超过 1MB，Steam 会拒绝上传。"
+    }
+
+    $compatManifest = Get-Content -LiteralPath $compatManifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($compatManifest.version -ne $repoVersion) {
+        throw "求解器兼容包版本号未同步：SolverCompat\Selee.SolverCompat.json=$($compatManifest.version)，Selee.json=$repoVersion。"
+    }
+    $compatSeleeDep = $compatManifest.dependencies | Where-Object { $_.id -eq 'Selee' }
+    if (-not $compatSeleeDep -or $compatSeleeDep.min_version -ne $repoVersion) {
+        throw "求解器兼容包对 Selee 的 min_version 未同步：$(if ($compatSeleeDep) { $compatSeleeDep.min_version } else { '<缺失>' })，Selee.json=$repoVersion。"
+    }
+    $compatContentVersion = Read-ManifestVersion $compatContentManifest
+    if ($compatContentVersion -ne $repoVersion) {
+        throw "求解器兼容包 content 版本不一致：$compatContentVersion，Selee.json=$repoVersion，请重新 publish。"
+    }
+    Write-Step "求解器兼容包版本号：$compatContentVersion"
+    $compatReady = $true
+}
+
 Get-ChildItem -LiteralPath $contentDir |
     Select-Object Name, Length, LastWriteTime |
     Format-Table -AutoSize |
@@ -187,9 +249,43 @@ if ($exitCode -ne 0) {
 
 if (Test-Path -LiteralPath $modIdPath) {
     $modId = (Get-Content -LiteralPath $modIdPath -Raw).Trim()
-    Write-Host "上传成功，创意工坊物品 ID：$modId" -ForegroundColor Green
+    Write-Host "希儿本体上传成功，创意工坊物品 ID：$modId" -ForegroundColor Green
     Write-Host "https://steamcommunity.com/sharedfiles/filedetails/?id=$modId"
 }
 else {
-    Write-Host '上传成功。' -ForegroundColor Green
+    Write-Host '希儿本体上传成功。' -ForegroundColor Green
+}
+
+# 6. 求解器兼容包（独立工坊条目）：依赖 Selee + CombatSolver，只在双方都在时才被游戏加载
+if (-not $compatReady) {
+    exit 0
+}
+
+if (-not (Test-Path -LiteralPath $compatModIdPath) -and -not $AllowNewCompatItem) {
+    Write-Warn "求解器兼容包工作区缺少 mod_id.txt（尚未创建工坊条目）。确认要新建时加 -AllowNewCompatItem；本次跳过兼容包上传。"
+    exit 0
+}
+
+Write-Step "上传求解器兼容包到创意工坊：$compatWorkspace"
+Push-Location $uploadRoot
+try {
+    & $uploader upload -w $compatWorkspace
+    $exitCode = $LASTEXITCODE
+}
+finally {
+    Pop-Location
+}
+
+if ($exitCode -ne 0) {
+    Write-Host "求解器兼容包上传失败（exit code $exitCode），详情见 $uploadRoot\mod-uploader.log" -ForegroundColor Red
+    exit $exitCode
+}
+
+if (Test-Path -LiteralPath $compatModIdPath) {
+    $compatModId = (Get-Content -LiteralPath $compatModIdPath -Raw).Trim()
+    Write-Host "求解器兼容包上传成功，创意工坊物品 ID：$compatModId" -ForegroundColor Green
+    Write-Host "https://steamcommunity.com/sharedfiles/filedetails/?id=$compatModId"
+}
+else {
+    Write-Host '求解器兼容包上传成功。' -ForegroundColor Green
 }

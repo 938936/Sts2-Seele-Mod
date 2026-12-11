@@ -18,47 +18,53 @@ description: 把希儿 mod（Selee）发布到 Steam 创意工坊的完整流程
 
 | 内容 | 路径 |
 |------|------|
-| 发布脚本 | `tools/upload_workshop.ps1` |
+| 发布脚本 | `tools/upload_workshop.ps1`（先发本体，再发求解器兼容包） |
 | 上传根目录 | `..\upload\`（即 `C:\Users\joyce\Documents\sts_mods\SeleeMod\upload`） |
-| 上传工作区 | `..\upload\SeeleMod\` |
-| 实际上传内容 | `..\upload\SeeleMod\content\`（`Selee.dll` + `Selee.json` + `Selee.pck` + `Selee.pdb` + `Selee.SolverCompat.*` + `更新日志.md`） |
-| 工坊配置 | `..\upload\SeeleMod\workshop.json` |
-| 工坊封面 | `..\upload\SeeleMod\image.png`（497KB，须 < 1MB） |
+| 上传工作区（本体） | `..\upload\SeeleMod\` |
+| 实际上传内容（本体） | `..\upload\SeeleMod\content\`（`Selee.dll` + `Selee.json` + `Selee.pck` + `Selee.pdb` + `更新日志.md`） |
+| 工坊配置（本体） | `..\upload\SeeleMod\workshop.json` |
+| 工坊封面（本体） | `..\upload\SeeleMod\image.png`（497KB，须 < 1MB） |
+| 上传工作区（求解器兼容包） | `..\upload\SeeleSolverCompat\`，内容 `Selee.SolverCompat.dll` + `.pdb` + `Selee.SolverCompat.json` |
+| 兼容包工坊物品 ID | `..\upload\SeeleSolverCompat\mod_id.txt`（**首次上传才创建**，不要手改） |
 | 上传器 | `..\upload\ModUploader.exe`，同目录必须有 `steam_api64.dll`、`steam_appid.txt`（内容 `2868840`） |
 | 上传日志 | `..\upload\mod-uploader.log` |
 | 工坊物品 ID | `..\upload\SeeleMod\mod_id.txt`（`3747690864`，**不要手改**） |
 | 旧的手动上传入口 | `..\upload\上传希儿mod.bat`（仅 `ModUploader.exe upload -w SeeleMod`，不构建不校验） |
-| 模组清单（版本号来源） | `Selee.json` 的 `"version"` |
+| 模组清单（版本号来源） | `Selee.json` 的 `"version"`（兼容包清单 `SolverCompat/Selee.SolverCompat.json` 的 `version` 与对 Selee 的 `min_version` 必须同版本） |
 | 更新日志（玩家可见） | `更新日志\更新日志.md` |
+
+> **2026-12 工坊规范**：`Selee.SolverCompat` 不能再放进本体目录由 `Selee.dll` 运行时加载（规则 3）。它现在是独立工坊条目，清单声明 `dependencies: [Selee, CombatSolver]`，由游戏门控加载。发布时必须**同时**更新兼容包，否则订阅了求解器的玩家会缺少适配。
 
 上传器源码：`C:\Users\joyce\Documents\sts_mods\sts2-mod-uploader`（需要重建 `ModUploader.exe` 时用 `dotnet publish -c Release`）。
 
 ## 构建同步机制（本项目已配置）
 
-`Selee.csproj` 里有 `WorkshopUploadDir` / `WorkshopContentDir`，构建产物会**自动**同步到上传工作区，不需要手工拷贝：
+`Selee.csproj` 里有 `WorkshopUploadDir` / `WorkshopContentDir` / `CompatWorkshopUploadDir` / `CompatWorkshopContentDir`，构建产物会**自动**同步到两个上传工作区，不需要手工拷贝：
 
-| 触发 | 同步到 `upload\SeeleMod\content\` 的内容 |
-|------|------------------------------------------|
-| `dotnet build` | `Selee.dll`、`Selee.json`、`Selee.pdb`、`更新日志.md`（以及求解器适配层存在时的 `Selee.SolverCompat.dll/.pdb`） |
-| `dotnet publish` | 上面全部 + **`Selee.pck`**（`GodotPublish` 导出后立刻复制） |
+| 触发 | 同步内容 |
+|------|----------|
+| `dotnet build` | `upload\SeeleMod\content\`：`Selee.dll`、`Selee.json`、`Selee.pdb`、`更新日志.md`；<br>`upload\SeeleSolverCompat\content\`：`Selee.SolverCompat.dll/.pdb/.json`（仅当找到 CombatSolver.dll）；<br>同时安装到 `mods\Selee\` 与 `mods\Selee.SolverCompat\` |
+| `dotnet publish` | 上面全部 + **`Selee.pck`**（`GodotPublish` 导出后立刻复制），并运行 `tools/verify_release_rules.ps1` |
 
 要点：
 
 - **`.pck` 只有 `publish` 才会生成**。只 build 不 publish，工坊里资源仍是旧包；素材改动必须 publish。
 - 工作区目录不存在时（例如换机器、清理过 `upload/`）同步会自动跳过并只打印一条提示，不会造出一个半成品工作区。
-- 想换工作区位置：`dotnet build /p:WorkshopUploadDir=...`，或在 `Directory.Build.props` 里覆盖（该文件不进版本库）。
+- 想换工作区位置：`dotnet build /p:WorkshopUploadDir=... /p:CompatWorkshopUploadDir=...`，或在 `Directory.Build.props` 里覆盖（该文件不进版本库）。
 - `CopyToWorkshopOnBuild` 与 `CopyToModsFolderOnBuild` 是平行的两条目标，mods 目录的安装副本不受影响。
+- 旧版本遗留的 `mods\Selee\Selee.SolverCompat.*` 会被 `RemoveLegacySatelliteFromSelee` 自动删掉。
 
 ## 发布前检查
 
 1. **版本号**：改 `Selee.json` 的 `"version"`（如 `v1.1.13` → `v1.1.14`）。
    `Selee.csproj` **没有** `<Version>` 节点，不要凭空加一个；版本号只认 `Selee.json`。
    已上传过的版本号不要重复使用。
+   **同时**改 `SolverCompat\Selee.SolverCompat.json` 的 `"version"` 与它对 `Selee` 的 `"min_version"`（脚本会校验三者一致，否则拒绝上传）。
 2. **更新日志**：在 `更新日志\更新日志.md` 顶部加一节 `## vX.Y.Z` + 面向玩家的条目；
    该文件会被构建拷进 mods 目录与工坊 `content/`，是玩家能看到的更新说明。
 3. **封面**：`..\upload\SeeleMod\image.png`，必须 < 1MB（当前 497KB）。改封面直接替换这个文件即可。
-   注意它和游戏内模组图 `Selee\mod_image.png` 是两个不同文件。
-4. **依赖**：`workshop.json` 的 `dependencies` 是数字形式的工坊物品 ID 数组（当前 `[3737335127]`），不要填 mod id 字符串。
+   注意它和游戏内模组图 `Selee\mod_image.png` 是两个不同文件。兼容包封面是 `..\upload\SeeleSolverCompat\image.png`（当前复用本体封面）。
+4. **依赖**：`workshop.json` 的 `dependencies` 是数字形式的工坊物品 ID 数组（当前 `[3737335127]` = BaseLib），不要填 mod id 字符串；兼容包 `..\upload\SeeleSolverCompat\workshop.json` 的依赖是 `[3747690864 (Selee), 3790899961 (CombatSolver)]`。
 5. **Steam**：客户端已启动并登录拥有《杀戮尖塔 2》（appid `2868840`）的账号。
 6. **游戏**：构建前必须关闭游戏，否则 `Selee.dll` / `Selee.pck` 被占用（脚本默认会自动结束 `SlayTheSpire2`）。
 
@@ -135,27 +141,36 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 
 # 改变可见性：private / public / unlisted / friends_only
 ... -Visibility public
+
+# 只发希儿本体，本次不校验/上传求解器兼容包
+... -SkipCompat
+
+# 首次发布求解器兼容包（工作区还没有 mod_id.txt，会新建工坊物品）
+... -AllowNewCompatItem
 ```
 
 脚本做的事，按顺序：
 
 1. 检查上传工作区结构（工作区、`content/`、`workshop.json`、`ModUploader.exe` 是否齐全）。
 2. 结束 `SlayTheSpire2` 进程（`-SkipBuild` 时跳过）。
-3. `dotnet publish Selee.csproj -c Release`——构建 + 导出 `.pck` + 自动同步 `content/`。
+3. `dotnet publish Selee.csproj -c Release`——构建 + 导出 `.pck` + 自动同步两个 `content/`。
+   导出后 `VerifyReleaseRules` 会校验产物（`.pck` 文件索引 + `.dll` 是否为 .NET 程序集/含脚本资源 + 顶层脚本文件），命中工坊规范禁止的内容（Python/脚本/原生库/打进 pck 的 dll）时 publish 直接失败，脚本不会再上传。
 4. 校验 `content/Selee.dll`、`content/Selee.pck` 存在，且 `content/Selee.json` 与仓库 `Selee.json` 版本号一致。
 5. `.pck` 比 `Selee\` 下最新素材旧时给出警告（提醒忘记 publish）。
 6. 校验封面存在且 < 1MB；`mod_id.txt` 缺失时默认拒绝上传（要新建物品需显式 `-AllowNewItem`）。
-7. 在 `upload\` 目录运行 `ModUploader.exe upload -w SeeleMod`。
-8. 输出工坊物品 ID 与链接。
+7. 校验求解器兼容包：`content/Selee.SolverCompat.dll/.json` 存在，`SolverCompat/Selee.SolverCompat.json` 的 `version` 与对 `Selee` 的 `min_version` 都等于本体版本（版本号忘记同步时直接报错）。
+8. 在 `upload\` 目录运行 `ModUploader.exe upload -w SeeleMod`；成功后接着 `ModUploader upload -w SeeleSolverCompat`（工作区存在且未加 `-SkipCompat` 时；缺 `mod_id.txt` 需 `-AllowNewCompatItem`）。
+9. 输出两个工坊物品 ID 与链接。
 
 ### 4. 上传后验证
 
-- 脚本退出码 `0`，终端打印「上传成功，创意工坊物品 ID：3747690864」。
+- 脚本退出码 `0`，终端打印「希儿本体上传成功，创意工坊物品 ID：3747690864」以及「求解器兼容包上传成功，创意工坊物品 ID：…」。
 - `..\upload\mod-uploader.log` 里没有 `Error`，末尾出现 `Successfully uploaded`。
 - `mod_id.txt` 仍是 `3747690864`（若变了说明误建了新物品，去工坊删掉多余物品并恢复原 ID）。
 - 打开工坊页面检查：标题/简介/封面正确、更新说明是本次 `changeNote`（不是 `None`）、Required Items 仍在、可见性符合预期。
 - 订阅并启动游戏，确认工坊下载的版本能在 `mods/` 中正常加载，版本号是新的。
-- `mods/Selee/` 与 `mods/Selee/content` 一致（`Selee.dll`、`Selee.json`、`Selee.pck`、`更新日志.md`）。
+- `mods/Selee/` 与 `mods/SeeleMod/content` 一致（`Selee.dll`、`Selee.json`、`Selee.pck`、`更新日志.md`），且**不含** `Selee.SolverCompat.*`；`mods/Selee.SolverCompat/` 里是兼容包的 dll/json/pdb。
+- 兼容包依赖门控符合预期：未启用 `CombatSolver` 时日志出现 `Tried to load mod Selee.SolverCompat ... MISSING_DEPENDENCY`（正常），本体照常加载。
 
 ## 常见问题
 
@@ -169,6 +184,9 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 | 版本号不一致报错 | `content\Selee.json` 是旧拷贝：重新 publish 覆盖；不要手改 `content/`。 |
 | `封面 ... 超过 1MB` / 找不到 `image.png` | 把合格封面（16:9 或 1:1，宽 ≥ 512px，< 1MB）放到 `..\upload\SeeleMod\image.png`。 |
 | 构建失败、DLL 被占用 | 关闭游戏；脚本会尝试结束进程，仍失败则手动结束 `SlayTheSpire2`。 |
+| publish 报 `发布规范禁止把 Python 脚本打进 DLL` 或 `发布包校验失败` | 有新文件把脚本/原生库带进了产物：检查 `export_presets.cfg` 的 `exclude_filter`、`Directory.Build.targets` 的剔除规则，并确认没有 `<EmbeddedResource Include="...py"/>`；`[FAIL] ... 不是 .NET 程序集` 说明 `content/` 里混进了原生 dll。 |
+| `求解器兼容包版本号未同步` / `对 Selee 的 min_version 未同步` | 只改了 `Selee.json`：同步改 `SolverCompat/Selee.SolverCompat.json` 的 `version` 和 `dependencies` 里 Selee 的 `min_version`。 |
+| `求解器兼容包缺少 mod_id.txt` 警告 | 首次发布兼容包（新工坊物品）：确认要新建后加 `-AllowNewCompatItem`。 |
 | 上传成功但工坊内容缺失 | 检查 `content\` 是否有 dll/json/pck；不要手动编辑 `content\`，让 publish 重新同步。 |
 | 工坊页面没有更新说明 | `workshop.json` 的 `changeNote` 为空或被覆盖；用 `-ChangeNote` 明确传入。 |
 | 素材更新后玩家看不到 | `.pck` 未重新导出：只 build 没 publish。 |
@@ -177,14 +195,15 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 
 `upload\` 不在版本库中（`.gitignore` 之外、物理位于仓库上级目录），换机器或清理后按下面步骤重建：
 
-1. 建目录 `..\upload\SeeleMod\content\`。
+1. 建目录 `..\upload\SeeleMod\content\` 和 `..\upload\SeeleSolverCompat\content\`。
 2. 准备上传器：从 `C:\Users\joyce\Documents\sts_mods\sts2-mod-uploader` 构建 `ModUploader.exe` 放到 `..\upload\`，
    同时确保 `steam_api64.dll` 与内容为 `2868840` 的 `steam_appid.txt` 在同目录。
-3. 复制 `..\upload\template\`（或 `ModUploader.exe new -w ..\upload\SeeleMod`）得到 `workshop.json`、`README.md`、`image.png`。
+3. 复制 `..\upload\template\`（或 `ModUploader.exe new -w ..\upload\SeeleMod`）得到 `workshop.json`、`README.md`、`image.png`；
+   兼容包工作区同样处理（`-w ..\upload\SeeleSolverCompat`）。
 4. 把 `workshop.json` 改成当前配置：`title=希儿mod`、`visibility=public`、`tags=[Characters,Cards,Relics]`、
-   `dependencies=[3737335127]`、`minBranch/maxBranch=public-beta`。
-5. **恢复 `mod_id.txt` 为 `3747690864`**（这是线上物品 ID，丢了会误建新物品）。
-6. 直接 `dotnet publish -c Release`，产物会自动落进 `content\`；再跑 `tools\upload_workshop.ps1 -SkipBuild`。
+   `dependencies=[3737335127]`、`minBranch/maxBranch=public-beta`；兼容包：`dependencies=[3747690864,3790899961]`。
+5. **恢复 `mod_id.txt` 为 `3747690864`**（这是线上物品 ID，丢了会误建新物品）；兼容包的 `mod_id.txt` 首次上传时由 `-AllowNewCompatItem` 自动创建，之后不要删。
+6. 直接 `dotnet publish -c Release`，产物会自动落进两个 `content\`；再跑 `tools\upload_workshop.ps1 -SkipBuild`。
 
 ## 禁止与反模式
 
@@ -197,6 +216,7 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 - 不要在 `workshop.json` 里把 `dependencies` 写成空数组，会清空工坊页面的 Required Items。
 - 不要在上传后才补版本号；版本号必须进入本次上传的 `Selee.json`。
 - `..\upload\上传希儿mod.bat` 不构建、不校验，只适合应急；正式发布走 `tools\upload_workshop.ps1`。
+- **不要**把 `Selee.SolverCompat.dll` 放回 `mods\Selee\` 或写成 `Selee.json` 的 `extra_dlls`（2026-12 工坊规范规则 3：运行时加载 DLL / 让游戏扫描到求解器类型都会出问题）；它只能作为独立工坊条目 `Selee.SolverCompat` 发布。
 
 ## 相关文档
 

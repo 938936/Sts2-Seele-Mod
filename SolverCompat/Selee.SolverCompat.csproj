@@ -1,15 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <!--
-      Optional CombatSolver (战斗路线求解器) compatibility layer.
+      CombatSolver (战斗路线求解器) compatibility mod.
 
-      This project is built only when Selee.csproj found CombatSolver.dll at build time (see the
-      BuildSolverCompat target there) and is shipped next to Selee.dll as
-      Selee.SolverCompat.dll. It references CombatSolver, so it must never be loaded while the
-      solver is absent: Selee.SolverCompatBootstrap loads it at runtime only after the solver
-      assembly is loaded. Selee.dll itself has no solver reference, which keeps the main mod
-      loadable when the solver is not installed / disabled.
+      Shipped as its own mod folder (Selee.SolverCompat.dll + Selee.SolverCompat.json) with
+      dependencies Selee + CombatSolver, so the game loads it only when both are installed and
+      enabled. Since the 2026-12 Workshop rules nothing may load a DLL by path at runtime, so this
+      is no longer loaded by Selee.dll (and must not be listed in Selee.json's extra_dlls either:
+      the game would add it to mod.assemblies and BaseLib's PostModInitPatch would take FieldType
+      of its static fields, which throws while CombatSolver is absent).
 
-      Inputs supplied by the parent build:
+      Built only when Selee.csproj found CombatSolver.dll at build time (see the BuildSolverCompat
+      target there). Inputs supplied by the parent build:
         $(SeleeDllPath)          absolute path to the freshly built Selee.dll
         $(CombatSolverDllPath)   absolute path to CombatSolver.dll
     -->

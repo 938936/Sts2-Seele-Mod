@@ -1,0 +1,44 @@
+<Project>
+    <!--
+      ============================================================
+      发布规范（2026-12）：发布包里不允许出现 Python 脚本。
+
+      .py 只能作为开发工具存在，既不能进入 Selee.pck（由 export_presets.cfg 的
+      exclude_filter 负责），也不能被打进任何 DLL：
+
+        * Content / None       会被 dotnet publish 复制到发布输出目录
+        * EmbeddedResource     会被编译进程序集
+
+      这里对所有项目（Selee、SolverCompat、tools/solver_offline_test）统一剔除
+      这些文件，并在编译前断言没有 .py 进入程序集，避免以后新增资源时回归。
+
+      必须放在 Directory.Build.targets 而不是 .props：targets 在项目自身的
+      ItemGroup 之后导入，才能删掉项目里显式写出的 <Content Include="...py" />。
+      ============================================================
+    -->
+    <PropertyGroup>
+        <_PythonScriptGlobs>**\*.py;**\*.pyw;**\*.pyc;**\*.pyo;**\__pycache__\**</_PythonScriptGlobs>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Content Remove="$(_PythonScriptGlobs)" />
+        <None Remove="$(_PythonScriptGlobs)" />
+        <EmbeddedResource Remove="$(_PythonScriptGlobs)" />
+        <Compile Remove="$(_PythonScriptGlobs)" />
+        <Resource Remove="$(_PythonScriptGlobs)" />
+    </ItemGroup>
+
+    <Target Name="ForbidPythonInAssembly"
+            BeforeTargets="CoreCompile"
+            Condition="'$(DesignTimeBuild)' != 'true'">
+        <!-- 在编译时再取一次，确保 target 里动态加入的 EmbeddedResource 也能被拦住。 -->
+        <ItemGroup>
+            <_PythonEmbeddedResource Include="@(EmbeddedResource)"
+                                     Condition="$([System.String]::Copy('%(Extension)').ToLowerInvariant()) == '.py'" />
+            <_PythonEmbeddedResource Include="@(EmbeddedResource)"
+                                     Condition="$([System.String]::Copy('%(Extension)').ToLowerInvariant()) == '.pyw'" />
+        </ItemGroup>
+        <Error Condition="'@(_PythonEmbeddedResource)' != ''"
+               Text="发布规范禁止把 Python 脚本打进 DLL，但以下文件被标记为 EmbeddedResource：@(_PythonEmbeddedResource->'%(Identity)', '; ')" />
+    </Target>
+</Project>

@@ -36,6 +36,32 @@
         <WorkshopContentDir>$(WorkshopUploadDir)\content</WorkshopContentDir>
     </PropertyGroup>
 
+    <!-- ============================================================
+         Solver-compat Workshop workspace (a SEPARATE workshop item).
+
+         Since the 2026-12 Workshop rules a mod may not load DLLs by path
+         at runtime, so the CombatSolver compat layer can no longer be a
+         satellite that Selee.dll loads itself (see the CombatSolver block
+         below). It is published as its own mod, "Selee.SolverCompat",
+         whose manifest depends on Selee and CombatSolver; the game loads
+         it only when both dependencies are loaded.
+
+         SeleeMod\upload\SeeleSolverCompat\   <- second workspace
+           workshop.json                      <- title/description/changeNote/tags/dependencies
+           image.png                          <- cover (must be < 1MB)
+           mod_id.txt                         <- workshop item id, created by the first upload
+           content\                           <- Selee.SolverCompat.dll + .pdb + .json
+
+         Override with /p:CompatWorkshopUploadDir=...; when the directory
+         is absent the copy is skipped and the build still succeeds.
+         ============================================================ -->
+    <PropertyGroup>
+        <CompatWorkshopUploadDir Condition="'$(CompatWorkshopUploadDir)' == ''">$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)\..\upload\SeeleSolverCompat'))</CompatWorkshopUploadDir>
+        <CompatWorkshopContentDir>$(CompatWorkshopUploadDir)\content</CompatWorkshopContentDir>
+        <CompatModsDir>$(ModsPath)Selee.SolverCompat\</CompatModsDir>
+        <SolverCompatManifest>$(MSBuildProjectDirectory)\SolverCompat\Selee.SolverCompat.json</SolverCompatManifest>
+    </PropertyGroup>
+
     <ItemGroup Condition="Exists('$(Sts2DataDir)')">
         <Reference Include="0Harmony">
             <HintPath>$(Sts2DataDir)/0Harmony.dll</HintPath>
@@ -54,14 +80,25 @@
     <!-- ============================================================
          CombatSolver (战斗路线求解器) optional compatibility layer.
 
-         Selee.dll itself NEVER references CombatSolver. When the solver
-         DLL is found at build time, the satellite project
-         SolverCompat/Selee.SolverCompat.csproj is built into
-         Selee.SolverCompat.dll and shipped next to Selee.dll; the main
-         mod loads it at runtime only after the solver mod is loaded.
-         Without the solver the satellite assembly is not built and
-         Selee.dll stays loadable by the game's / BaseLib's / RitsuLib's
-         reflection scans.
+         Selee.dll itself NEVER references CombatSolver. The solver-specific
+         code lives in SolverCompat/Selee.SolverCompat.csproj and is shipped
+         as its OWN mod, "Selee.SolverCompat" (folder <mods>/Selee.SolverCompat/,
+         separate Workshop item), whose manifest depends on Selee and
+         CombatSolver, so the game loads it only when both are installed and
+         enabled.
+
+         Why not ship it inside Selee's folder: the 2026-12 Workshop rules
+         forbid loading DLLs/packs at runtime by path, so Selee.dll cannot
+         Assembly.LoadFrom() it any more. Listing it in Selee.json's
+         extra_dlls is not an option either - the game then puts it in
+         mod.assemblies and BaseLib's PostModInitPatch takes FieldType of
+         every static field of every mod type (no try/catch), which throws
+         FileNotFoundException for every user without the solver. As its own
+         dependency-gated mod, none of its types are loaded or scanned while
+         the solver is absent.
+
+         Without the solver the compat package is simply not built; Selee.dll
+         has no solver reference at all.
 
          Search order (first hit wins):
            1. <project> or /p:CombatSolverDllPath=... explicit override
@@ -108,6 +145,9 @@
         <Compile Remove="SolverCompat\**"/>
         <EmbeddedResource Remove="SolverCompat\**"/>
         <None Remove="SolverCompat\**"/>
+        <!-- Dev-only tooling (offline HotKernel verification host) is its own project. -->
+        <Compile Remove="tools\**"/>
+        <EmbeddedResource Remove="tools\**"/>
     </ItemGroup>
 
     <ItemGroup>
@@ -160,34 +200,40 @@
     <Target Name="ReportCombatSolverCompat" BeforeTargets="BeforeCompile">
         <Message Importance="high"
                  Condition="'@(CombatSolverAssembly)' != ''"
-                 Text="CombatSolver compat enabled: @(CombatSolverAssembly) (building SolverCompat/Selee.SolverCompat.csproj)"/>
+                 Text="CombatSolver compat enabled: @(CombatSolverAssembly) (building SolverCompat/Selee.SolverCompat.csproj as the separate mod 'Selee.SolverCompat')"/>
         <Message Importance="high"
                  Condition="'@(CombatSolverAssembly)' == ''"
-                 Text="CombatSolver compat disabled: CombatSolver.dll not found in '$(ModsPath)求解器v1.0.6', '$(ModsPath)CombatSolver' or '$(CombatSolverWorkshopContentDir)/*'. Selee.SolverCompat.dll will not be built; Selee.dll has no solver reference."/>
+                 Text="CombatSolver compat disabled: CombatSolver.dll not found in '$(ModsPath)求解器v1.0.6', '$(ModsPath)CombatSolver' or '$(CombatSolverWorkshopContentDir)/*'. The separate mod 'Selee.SolverCompat' will not be rebuilt; Selee.dll has no solver reference."/>
     </Target>
 
-    <!-- Build the optional satellite assembly after the main mod and copy it next to Selee.dll. -->
+    <!--
+      Build the optional compat mod after the main mod and install it as its own mod folder
+      (<mods>/Selee.SolverCompat/ = Selee.SolverCompat.dll + .pdb + Selee.SolverCompat.json)
+      and into its own Workshop upload workspace.
+    -->
     <Target Name="BuildSolverCompat" AfterTargets="Build"
             Condition="'@(CombatSolverAssembly)' != ''">
         <PropertyGroup>
             <_CombatSolverDllPath>@(CombatSolverAssembly->'%(FullPath)')</_CombatSolverDllPath>
         </PropertyGroup>
-        <Message Importance="high" Text="Building solver compat satellite: $(SolverCompatProject)"/>
+        <Message Importance="high" Text="Building solver compat mod: $(SolverCompatProject)"/>
         <MSBuild Projects="$(SolverCompatProject)"
                  Targets="Restore;Build"
                  Properties="Configuration=$(Configuration);SeleeDllPath=$(TargetPath);CombatSolverDllPath=$(_CombatSolverDllPath)"/>
-        <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb"
-              DestinationFolder="$(ModsPath)$(MSBuildProjectName)/"
+        <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb;$(SolverCompatManifest)"
+              DestinationFolder="$(CompatModsDir)"
               SkipUnchangedFiles="true"/>
-        <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb"
-              DestinationFolder="$(WorkshopContentDir)/"
-              Condition="Exists('$(WorkshopContentDir)')"
+        <Copy SourceFiles="$(SolverCompatOutputDir)\Selee.SolverCompat.dll;$(SolverCompatOutputDir)\Selee.SolverCompat.pdb;$(SolverCompatManifest)"
+              DestinationFolder="$(CompatWorkshopContentDir)/"
+              Condition="Exists('$(CompatWorkshopContentDir)')"
               SkipUnchangedFiles="true"/>
     </Target>
 
-    <!-- Never leave a stale satellite assembly in the mods folder after a build without the solver. -->
-    <Target Name="RemoveStaleSolverCompat" AfterTargets="Build"
-            Condition="'@(CombatSolverAssembly)' == ''">
+    <!--
+      The compat DLL used to live inside the Selee mod folder (loaded by Selee.dll at runtime).
+      That is a Workshop rule 3 violation, so make sure no build ever leaves a copy there again.
+    -->
+    <Target Name="RemoveLegacySatelliteFromSelee" AfterTargets="Build">
         <Delete Files="$(ModsPath)$(MSBuildProjectName)\Selee.SolverCompat.dll;$(ModsPath)$(MSBuildProjectName)\Selee.SolverCompat.pdb"/>
         <Delete Files="$(WorkshopContentDir)\Selee.SolverCompat.dll;$(WorkshopContentDir)\Selee.SolverCompat.pdb"
                 Condition="Exists('$(WorkshopContentDir)')"/>
@@ -258,5 +304,24 @@
         <Copy SourceFiles="$(ModsPath)$(MSBuildProjectName)/$(MSBuildProjectName).pck"
               DestinationFolder="$(WorkshopContentDir)/"
               Condition="Exists('$(WorkshopContentDir)') and Exists('$(ModsPath)$(MSBuildProjectName)/$(MSBuildProjectName).pck')"/>
+    </Target>
+
+    <!-- ============================================================
+         发布规范（https://www.megacrit.com/sts2-mod-rules/）：发布包里不能出现
+         非 C#/GDScript 的代码。
+
+           - .pck：export_presets.cfg 的 exclude_filter 排除了 *.py、tools/、
+             SolverCompat/、*/bin/、*/obj/；
+           - .dll：Directory.Build.targets 把 .py 从 Content/None/EmbeddedResource
+             中剔除，并在编译前拦截以 EmbeddedResource 形式混入的 .py。
+
+         这里在 .pck 导出后对真实产物再校验一次（.pck 文件索引 + mod 目录下的
+         .dll 是否为 .NET 程序集/含脚本资源 + 顶层脚本文件），一旦违规就让 publish
+         失败，避免配置被改回去。
+         ============================================================ -->
+    <Target Name="VerifyReleaseRules"
+            AfterTargets="GodotPublish"
+            Condition="'$(IsInnerGodotExport)' != 'true' and '$(GodotPath)' != '' and Exists('$(GodotPath)')">
+        <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\tools\verify_release_rules.ps1&quot; -ContentDir &quot;$(ModsPath)$(MSBuildProjectName)&quot;"/>
     </Target>
 </Project>

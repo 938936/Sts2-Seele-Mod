@@ -22,9 +22,9 @@ public partial class MainFile : Node
 
         harmony.PatchAll();
 
-        // CombatSolver compat layer: a no-op unless the solver mod is installed and enabled.
-        // The solver-specific code lives in the optional Selee.SolverCompat.dll (see
-        // SolverCompat/SolverCompatBootstrap.cs for why it is a separate assembly).
-        SolverCompat.SolverCompatBootstrap.TryInstall();
+        // The CombatSolver compat layer is NOT loaded from here: since the 2026-12 Workshop
+        // rules a mod may not load DLLs by path at runtime. It ships as its own mod
+        // ("Selee.SolverCompat", see SolverCompat/Selee.SolverCompat.json) whose manifest
+        // depends on Selee + CombatSolver, and installs itself from its own initializer.
     }
 }

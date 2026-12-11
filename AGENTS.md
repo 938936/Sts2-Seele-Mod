@@ -6,10 +6,11 @@ Slay the Spire 2 character mod for 希儿 (Seele/Selee). C# / Godot 4.5.1 / .NET
 
 ## Build & Run
 
-- **Build**: `dotnet build` — auto-copies .dll, .pdb, and Selee.json to the game's mods folder **and** to the Workshop upload workspace `../upload/SeeleMod/content`
+- **Build**: `dotnet build` — auto-copies .dll, .pdb, and Selee.json to the game's mods folder **and** to the Workshop upload workspace `../upload/SeeleMod/content`. When CombatSolver.dll is found it also builds the solver-compat package and installs it as its own mod `<mods>/Selee.SolverCompat/` (and into `../upload/SeeleSolverCompat/content`)
 - **Publish**: `dotnet publish` — requires `GodotPath` set in `Directory.Build.props`; exports .pck via Godot headless, then copies the .pck to mods and to the Workshop workspace. **`.pck` is only produced by publish**, never by build
-- **Workshop release**: `tools/upload_workshop.ps1` (publish Release → validate → `ModUploader.exe upload -w SeeleMod`). Workflow and failure modes: `.opencode/skills/workshop-upload/SKILL.md`
-- The Workshop workspace (`../upload/SeeleMod/`) lives outside this repo and is gitignored by absence; if it's missing, the build copy is skipped with a message. Override with `/p:WorkshopUploadDir=...`
+- **Workshop release**: `tools/upload_workshop.ps1` (publish Release → validate → `ModUploader.exe upload -w SeeleMod`, then the compat package). Workflow and failure modes: `.opencode/skills/workshop-upload/SKILL.md`
+- **Workshop mod rules** (https://www.megacrit.com/sts2-mod-rules/): C#/GDScript code only, no launching other programs, **no loading DLL/PCK by path at runtime** (use the manifest `has_dll`/`has_pck`/`extra_dlls`/`extra_pcks`), no obfuscation/encryption, prefer `ModStorage` for files. `export_presets.cfg`'s `exclude_filter` keeps scripts/tools/`SolverCompat/`/`bin`/`obj` out of the `.pck`, `Directory.Build.targets` strips `.py` from every project's `Content`/`None`/`EmbeddedResource`, and `dotnet publish` runs `tools/verify_release_rules.ps1` on the produced `.pck`/`.dll` (fails the publish on scripts, native binaries or non-.NET DLLs)
+- The Workshop workspaces (`../upload/SeeleMod/`, `../upload/SeeleSolverCompat/`) live outside this repo and are gitignored by absence; if missing, the build copy is skipped with a message. Override with `/p:WorkshopUploadDir=...` / `/p:CompatWorkshopUploadDir=...`
 - **Prerequisite**: StS2 must be installed; `Sts2PathDiscovery.props` auto-discovers it from Steam. If not found, set `Sts2Path` manually in `Directory.Build.props`
 - The game's `sts2.dll` and `0Harmony.dll` are referenced from `Sts2DataDir` (not packaged)
 - `Krafs.Publicizer` makes originally private/protected game members accessible
@@ -35,14 +36,14 @@ SeleeCode/              # All C# mod code (namespace: Selee.SeleeCode.*)
   Patch/
     SeleeHook.cs        # Custom hook interface (ISeleeHook) for cross-entity interactions
     SeleeCardKeyword.cs # Custom card keywords via [CustomEnum]
-  SolverCompat/
-    SolverCompatBootstrap.cs # Loads the optional Selee.SolverCompat.dll satellite once CombatSolver is loaded
   Extensions/
     StringExtensions.cs # Asset path helpers (ImagePath, CardImagePath, PowerImagePath, etc.)
 
-SolverCompat/           # Selee.SolverCompat.dll satellite project (CombatSolver recipes/patches).
-                        # References CombatSolver; built and shipped only when the solver DLL is found
-                        # at build time, loaded at runtime via reflection. Never referenced by Selee.dll.
+SolverCompat/           # SEPARATE mod "Selee.SolverCompat" (CombatSolver recipes/patches).
+                        # Own manifest Selee.SolverCompat.json, dependencies Selee + CombatSolver;
+                        # the game loads it only when both are enabled. References CombatSolver;
+                        # built only when the solver DLL is found at build time. Never referenced
+                        # or loaded by Selee.dll (2026-12 Workshop rule 3).
 
 Selee/                  # Godot resources (excluded from C# compilation)
   images/               # card_portraits/, powers/, relics/, charui/, scenes/
@@ -53,8 +54,14 @@ Selee/                  # Godot resources (excluded from C# compilation)
 tools/character_anim/   # Battle-visual asset pipeline (see docs/开发经验.md #28)
                         # source/ (Updream green-screen art) -> Selee/images/scenes/anim/
                         # process_sprites.py, build_scene.py, validate_scene.gd
+tools/solver_offline_test/  # Offline HotKernel verification for the SolverCompat layer: synthetic combat
+                            # root + real recipes/patches, no game launch. Run after touching any
+                            # turn-start recipe or play-resolution patch (see docs/求解器适配记录.md
+                            # §5.6, 开发经验 #34/#35)
 
-tools/upload_workshop.ps1  # Workshop release: publish -> validate content/ -> ModUploader upload
+tools/upload_workshop.ps1      # Workshop release: publish -> validate content/ -> ModUploader upload
+                               # (main mod, then the Selee.SolverCompat package)
+tools/verify_release_rules.ps1 # Release gate for the Workshop mod rules
 
 docs/
   开发经验.md            # Hard-won implementation notes (read before implementing unknown effects)
@@ -64,10 +71,10 @@ docs/
 
 ## Solver Compatibility
 
-Optional adaptation layer for the CombatSolver mod (never required at runtime).
+Optional adaptation layer for the CombatSolver mod, shipped as its **own** Workshop item (`Selee.SolverCompat`), never required at runtime.
 
-- `SeleeCode/SolverCompat/` — bootstrap in `Selee.dll`; detects the solver and loads the satellite
-- `SolverCompat/` — satellite project `Selee.SolverCompat.dll`: gates, Harmony patches, card/power/relic recipes
+- `SolverCompat/` — the compat mod: `SolverCompatInit` (`[ModInitializer]`), gates, Harmony patches, card/power/relic recipes; `Selee.SolverCompat.json` declares `dependencies: [Selee, CombatSolver]`, so the game loads it only when both are installed and enabled
+- `Selee.dll` has **no** CombatSolver reference and does **not** load the compat assembly (2026-12 Workshop rule 3 forbids runtime DLL loading); do **not** put it in `Selee.json`'s `extra_dlls` either — the game would then add it to `mod.assemblies` and BaseLib's `PostModInitPatch` would resolve its static fields, throwing for every player without the solver
 - `docs/求解器适配记录.md` — authoritative notes: seam list, modeling rules, troubleshooting (read before touching this layer)
 
 ## Battle Visual
