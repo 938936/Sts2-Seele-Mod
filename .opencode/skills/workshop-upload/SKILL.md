@@ -147,6 +147,9 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 
 # 首次发布求解器兼容包（工作区还没有 mod_id.txt，会新建工坊物品）
 ... -AllowNewCompatItem
+
+# 调整"内容提交后等多久判定最终状态查询卡住"（默认 30 秒）
+... -CommitGraceSeconds 60
 ```
 
 脚本做的事，按顺序：
@@ -160,12 +163,19 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 6. 校验封面存在且 < 1MB；`mod_id.txt` 缺失时默认拒绝上传（要新建物品需显式 `-AllowNewItem`）。
 7. 校验求解器兼容包：`content/Selee.SolverCompat.dll/.json` 存在，`SolverCompat/Selee.SolverCompat.json` 的 `version` 与对 `Selee` 的 `min_version` 都等于本体版本（版本号忘记同步时直接报错）。
 8. 在 `upload\` 目录运行 `ModUploader.exe upload -w SeeleMod`；成功后接着 `ModUploader upload -w SeeleSolverCompat`（工作区存在且未加 `-SkipCompat` 时；缺 `mod_id.txt` 需 `-AllowNewCompatItem`）。
+   **不阻塞在 Uploader 的最后一步**：当前 Uploader 在内容 100%（`k_EItemUpdateStatusCommittingChanges`）之后等待 `SubmitItemUpdateResult_t` 会卡住，最终以 `k_EResultTimeout` 退出，但内容其实已提交成功。脚本因此改为启动进程后轮询 `mod-uploader.log`：
+   - 见到 `Successfully uploaded` → 正常成功；
+   - 见到 `Error occurred while uploading` → 失败；
+   - 见到 `k_EItemUpdateStatusCommittingChanges` → 再等 `-CommitGraceSeconds`（默认 30s），仍无成功标记就结束进程，按「内容已提交、状态查询卡住」继续下一个 mod；
+   - 超时路径下 Uploader 来不及写 `mod_id.txt`，脚本会从日志的 `with item ID <id>` 补写。
 9. 输出两个工坊物品 ID 与链接。
 
 ### 4. 上传后验证
 
 - 脚本退出码 `0`，终端打印「希儿本体上传成功，创意工坊物品 ID：3747690864」以及「求解器兼容包上传成功，创意工坊物品 ID：…」。
-- `..\upload\mod-uploader.log` 里没有 `Error`，末尾出现 `Successfully uploaded`。
+- 若终端出现「内容已提交成功，但 Steam 最终状态查询卡住/超时」：这是当前 Uploader 的已知现象，**不是失败**；以工坊页面是否更新为准。
+- `..\upload\mod-uploader.log` 里没有 `Error`，末尾出现 `Successfully uploaded`（卡住路径下末尾是 `k_EItemUpdateStatusInvalid` + `k_EResultTimeout`，属正常）。
+- 首次新建兼容包工坊条目时，Uploader 不会执行成功回调后的步骤，**Required Items 可能没写入**：到工坊页面手动确认 Selee(3747690864) 与 CombatSolver(3790899961)。（游戏内加载只看 manifest 的 `dependencies`，不影响功能。）
 - `mod_id.txt` 仍是 `3747690864`（若变了说明误建了新物品，去工坊删掉多余物品并恢复原 ID）。
 - 打开工坊页面检查：标题/简介/封面正确、更新说明是本次 `changeNote`（不是 `None`）、Required Items 仍在、可见性符合预期。
 - 订阅并启动游戏，确认工坊下载的版本能在 `mods/` 中正常加载，版本号是新的。
@@ -188,6 +198,9 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 | `求解器兼容包版本号未同步` / `对 Selee 的 min_version 未同步` | 只改了 `Selee.json`：同步改 `SolverCompat/Selee.SolverCompat.json` 的 `version` 和 `dependencies` 里 Selee 的 `min_version`。 |
 | `求解器兼容包缺少 mod_id.txt` 警告 | 首次发布兼容包（新工坊物品）：确认要新建后加 `-AllowNewCompatItem`。 |
 | 上传成功但工坊内容缺失 | 检查 `content\` 是否有 dll/json/pck；不要手动编辑 `content\`，让 publish 重新同步。 |
+| 上传到最后一步卡住、日志停在 `k_EItemUpdateStatusCommittingChanges`，最后 `k_EResultTimeout` | ModUploader 等待 `SubmitItemUpdateResult_t` 的已知问题，**内容已提交成功**。脚本会等 `-CommitGraceSeconds` 后结束进程继续下一个 mod，并以工坊页面是否更新为准。 |
+| 新建工坊条目后 Required Items 为空 | 超时路径下 Uploader 没执行到依赖写入：到工坊页面手动添加（兼容包：Selee 3747690864 / CombatSolver 3790899961）。游戏内加载只看 manifest 依赖，不影响功能。 |
+| 兼容包工坊 ID 丢了 | 超时路径下 Uploader 不写 `mod_id.txt`：脚本会从 `mod-uploader.log` 的 `with item ID <id>` 自动补写；若仍缺失，去工坊「我的物品」找对应条目并手填。 |
 | 工坊页面没有更新说明 | `workshop.json` 的 `changeNote` 为空或被覆盖；用 `-ChangeNote` 明确传入。 |
 | 素材更新后玩家看不到 | `.pck` 未重新导出：只 build 没 publish。 |
 

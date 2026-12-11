@@ -14,7 +14,12 @@
     - 校验 Selee.json 与 content/Selee.json 的版本号一致（避免上传旧 DLL）。
     - 校验求解器兼容包清单版本 = 希儿本体版本，且它对 Selee 的 min_version 也是本体版本。
     - 可选写入 changeNote / visibility 到 workshop.json。
-    - 调用 upload/ModUploader.exe upload -w SeeleMod 上传工作区。
+    - 上传两个工作区：upload/ModUploader.exe upload -w SeeleMod，成功后接着 -w SeeleSolverCompat。
+    - **不阻塞在 ModUploader 的最后一步**：当前 Uploader 在内容 100% 之后等待
+      SubmitItemUpdateResult_t 会卡住并以 k_EResultTimeout 退出（内容其实已提交）。
+      脚本改为启动进程后轮询 mod-uploader.log，看到 k_EItemUpdateStatusCommittingChanges
+      再等 -CommitGraceSeconds 秒就结束进程并继续下一个 mod；超时路径下还会从日志
+      补写 mod_id.txt（新建条目时 Uploader 来不及写）。
 
 .PARAMETER SkipBuild
     跳过 publish，直接上传 content 中已有的文件（仅确认过构建产物时使用）。
@@ -40,6 +45,10 @@
 .PARAMETER NoUpload
     只 publish 并校验，不调用 ModUploader。
 
+.PARAMETER CommitGraceSeconds
+    ModUploader 把内容提交给 Steam 之后（日志出现 k_EItemUpdateStatusCommittingChanges）
+    再等多久认为"最终状态查询卡住"并结束进程，默认 30 秒。上传内容不受影响。
+
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1
 
@@ -57,7 +66,8 @@ param(
     [switch]$AllowNewItem,
     [switch]$SkipCompat,
     [switch]$AllowNewCompatItem,
-    [switch]$NoUpload
+    [switch]$NoUpload,
+    [int]$CommitGraceSeconds = 30
 )
 
 $ErrorActionPreference = 'Stop'
@@ -101,6 +111,135 @@ function Read-ManifestVersion([string]$path) {
         throw "找不到模组清单 $path。"
     }
     return (Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json).version
+}
+
+<#
+.SYNOPSIS
+    上传一个工作区，但不阻塞在 ModUploader 的最终状态查询上。
+
+.DESCRIPTION
+    当前 ModUploader.exe 在 SubmitItemUpdate 的最后一步（内容 100% +
+    k_EItemUpdateStatusCommittingChanges 之后等待 SubmitItemUpdateResult_t）会卡住，
+    最终以 k_EResultTimeout 退出——但**内容其实已经提交成功**（工坊页面会更新）。
+    若直接 `& $uploader upload -w ...` 等待进程退出，脚本会卡在第一个 mod 上，
+    第二个 mod（求解器兼容包）永远传不上去。
+
+    所以在启动进程后轮询 upload\mod-uploader.log（上传器每次运行都会 FileMode.Create 重建）：
+      - "Successfully uploaded"                  → 正常成功
+      - "Error occurred while uploading"         → 失败
+      - "k_EItemUpdateStatusCommittingChanges"   → 内容已交给 Steam，再等 CommitGraceSeconds 秒；
+        仍无成功标记就结束进程，按“内容已提交、状态查询卡住”处理
+    超时路径下 Uploader 不会执行后续步骤（写 mod_id.txt / 写 Required Items），
+    因此这里从日志的 "with item ID <id>" 解析新条目 ID 并补写 mod_id.txt。
+
+    返回：@{ Ok; Status = 'ok'|'timeout'|'failed'; ItemId; Message; LogPath }
+#>
+function Invoke-WorkshopUpload {
+    param(
+        [Parameter(Mandatory = $true)][string]$TargetWorkspace,
+        [Parameter(Mandatory = $true)][string]$Label,
+        [int]$CommitGraceSeconds = 30,
+        [int]$TimeoutSeconds = 1800
+    )
+
+    $logPath = Join-Path $uploadRoot 'mod-uploader.log'
+    if (Test-Path -LiteralPath $logPath) {
+        Remove-Item -LiteralPath $logPath -Force -ErrorAction SilentlyContinue
+    }
+
+    $modIdFile = Join-Path $TargetWorkspace 'mod_id.txt'
+
+    Write-Step "上传${Label}到创意工坊：$TargetWorkspace"
+    $proc = Start-Process -FilePath $uploader `
+        -ArgumentList @('upload', '-w', "`"$TargetWorkspace`"") `
+        -WorkingDirectory $uploadRoot -NoNewWindow -PassThru
+
+    $startedAt = Get-Date
+    $commitAt = $null
+    $timedOut = $false
+    $text = ''
+
+    while ($true) {
+        $text = ''
+        if (Test-Path -LiteralPath $logPath) {
+            try { $text = [System.IO.File]::ReadAllText($logPath) } catch { $text = '' }
+        }
+
+        if ($text -match 'Successfully uploaded') { break }
+        if ($text -match 'Error occurred while uploading') { break }
+
+        if (-not $commitAt -and $text -match 'k_EItemUpdateStatusCommittingChanges') {
+            $commitAt = Get-Date
+            Write-Host "    （内容已提交，等待 Steam 返回最终状态；若卡住将在 ${CommitGraceSeconds}s 后结束进程）" -ForegroundColor DarkGray
+        }
+        if ($commitAt -and ((Get-Date) - $commitAt).TotalSeconds -ge $CommitGraceSeconds) { break }
+
+        if ($proc.HasExited) {
+            if (Test-Path -LiteralPath $logPath) {
+                try { $text = [System.IO.File]::ReadAllText($logPath) } catch { }
+            }
+            break
+        }
+        if (((Get-Date) - $startedAt).TotalSeconds -ge $TimeoutSeconds) { $timedOut = $true; break }
+
+        Start-Sleep -Milliseconds 500
+    }
+
+    $successMarker = $text -match 'Successfully uploaded'
+    if (-not $proc.HasExited) {
+        if ($successMarker) {
+            # 成功标记之后 Uploader 还要补写 mod_id.txt，给它一点时间自行退出。
+            $proc.WaitForExit(5000) | Out-Null
+        }
+    }
+    $killed = $false
+    if (-not $proc.HasExited) {
+        try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop; $killed = $true } catch { }
+        Start-Sleep -Milliseconds 500
+    }
+
+    if (Test-Path -LiteralPath $logPath) {
+        try { $text = [System.IO.File]::ReadAllText($logPath) } catch { }
+    }
+
+    $itemId = $null
+    if ($text -match 'with item ID (\d+)') {
+        $itemId = [uint64]$Matches[1]
+    }
+
+    $ok = $false
+    $status = 'failed'
+    $message = ''
+    if ($text -match 'Successfully uploaded') {
+        $ok = $true
+        $status = 'ok'
+        $message = '上传完成（Steam 已确认）'
+    }
+    elseif ($commitAt -and ($killed -or $text -match 'k_EItemUpdateStatusInvalid' -or $text -match 'k_EResultTimeout')) {
+        $ok = $true
+        $status = 'timeout'
+        $message = '内容已提交成功，但 Steam 最终状态查询卡住/超时（上传内容不受影响）'
+    }
+    elseif ($timedOut) {
+        $message = "上传超时（${TimeoutSeconds}s 内没有完成内容提交）"
+    }
+    else {
+        $message = '上传失败（详见 mod-uploader.log）'
+    }
+
+    # 超时/被杀路径不会写 mod_id.txt：从日志的 "with item ID <id>" 补写。
+    if ($ok -and -not (Test-Path -LiteralPath $modIdFile) -and $itemId) {
+        [System.IO.File]::WriteAllText($modIdFile, "$itemId`n", [System.Text.UTF8Encoding]::new($false))
+        Write-Host "    （Uploader 未写 mod_id.txt，已从日志补写：$itemId）" -ForegroundColor Yellow
+    }
+
+    return [pscustomobject]@{
+        Ok      = $ok
+        Status  = $status
+        ItemId  = $itemId
+        Message = $message
+        LogPath = $logPath
+    }
 }
 
 # 1. 上传工作区结构
@@ -231,20 +370,20 @@ if ($NoUpload) {
     exit 0
 }
 
-# 5. 上传（在 upload 目录运行，让 ModUploader 找到 steam_api64.dll 并写入 mod-uploader.log）
-Write-Step "上传到创意工坊：$workspace"
-Push-Location $uploadRoot
-try {
-    & $uploader upload -w $workspace
-    $exitCode = $LASTEXITCODE
-}
-finally {
-    Pop-Location
-}
+# 5. 上传希儿本体（不阻塞在 ModUploader 的最终状态查询上，见 Invoke-WorkshopUpload）
+$mainHadModId = Test-Path -LiteralPath $modIdPath
+$mainResult = Invoke-WorkshopUpload -TargetWorkspace $workspace -Label '希儿本体' -CommitGraceSeconds $CommitGraceSeconds
 
-if ($exitCode -ne 0) {
-    Write-Host "上传失败（exit code $exitCode），详情见 $uploadRoot\mod-uploader.log" -ForegroundColor Red
-    exit $exitCode
+if (-not $mainResult.Ok) {
+    Write-Host "希儿本体上传失败：$($mainResult.Message)" -ForegroundColor Red
+    Write-Host "详情见 $($mainResult.LogPath)"
+    exit 1
+}
+if ($mainResult.Status -eq 'timeout') {
+    Write-Warn "希儿本体：$($mainResult.Message)"
+    if (-not $mainHadModId) {
+        Write-Warn '新建条目的 Required Items 由 Uploader 在成功回调后写入；本次状态查询卡住，可能未写入，请到工坊页面确认依赖（BaseLib 3737335127）。'
+    }
 }
 
 if (Test-Path -LiteralPath $modIdPath) {
@@ -266,19 +405,19 @@ if (-not (Test-Path -LiteralPath $compatModIdPath) -and -not $AllowNewCompatItem
     exit 0
 }
 
-Write-Step "上传求解器兼容包到创意工坊：$compatWorkspace"
-Push-Location $uploadRoot
-try {
-    & $uploader upload -w $compatWorkspace
-    $exitCode = $LASTEXITCODE
-}
-finally {
-    Pop-Location
-}
+$compatHadModId = Test-Path -LiteralPath $compatModIdPath
+$compatResult = Invoke-WorkshopUpload -TargetWorkspace $compatWorkspace -Label '求解器兼容包' -CommitGraceSeconds $CommitGraceSeconds
 
-if ($exitCode -ne 0) {
-    Write-Host "求解器兼容包上传失败（exit code $exitCode），详情见 $uploadRoot\mod-uploader.log" -ForegroundColor Red
-    exit $exitCode
+if (-not $compatResult.Ok) {
+    Write-Host "求解器兼容包上传失败：$($compatResult.Message)" -ForegroundColor Red
+    Write-Host "详情见 $($compatResult.LogPath)"
+    exit 1
+}
+if ($compatResult.Status -eq 'timeout') {
+    Write-Warn "求解器兼容包：$($compatResult.Message)"
+    if (-not $compatHadModId) {
+        Write-Warn '新建条目的 Required Items 由 Uploader 在成功回调后写入；本次状态查询卡住，可能未写入，请到工坊页面确认依赖（Selee 3747690864 / CombatSolver 3790899961）。'
+    }
 }
 
 if (Test-Path -LiteralPath $compatModIdPath) {
