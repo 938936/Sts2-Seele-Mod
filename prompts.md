@@ -2,7 +2,21 @@
 
 todo
 开发文档重构
-金卡特效补全
+特效补全
+
+游戏官方发布了新的mod开发规范`https://www.megacrit.com/sts2-mod-rules/`
+请检查本mod是否有违反规范，如果有请尝试解决。
+
+由于新的mod开发规范，mod发布包中不能包含python脚本，请将调整构建配置所有项目中的py脚本移出.pck和.dll发布包中
+
+使用求解器出现了状态不一致导致重算的情况，请定位原因并修复。
+问题包地址：C:\Users\joyce\Desktop\CombatSolver-BugReports\CombatSolver-1.0.9-QUEEN_BOSS-bcd83c6882f5428f9763353302f963ee
+本地的求解器mod为开发分支，需要离线验证请使用这个地址的求解器代码：C:\Users\joyce\Documents\sts_mods\CombatSolver-RetainRandom
+请不要进行实机测试。
+
+
+使用求解器出现了意外重算战损增加的情况，请定位原因并修复。
+问题包地址：C:\Users\joyce\Desktop\CombatSolver-BugReports\CombatSolver-1.0.9-LAGAVULIN_MATRIARCH_BOSS-bd91239bcb014a249ba4f558506f1f43
 
 请为卡牌“如晚星，谧引归途”添加特效和音效。
 音效为："C:\Users\joyce\Documents\sts_mods\SeleeMod\素材\音效\如晚星谧引归途.wav"

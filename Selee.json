@@ -2,8 +2,8 @@
   "id": "Selee",
   "name": "希儿",
   "author": "EthanPhelps",
-  "description": "崩坏3，希儿·芙乐艾 角色mod（已支持战斗路线求解器）",
-  "version": "v1.1.15",
+  "description": "崩坏3，希儿·芙乐艾 角色mod",
+  "version": "v1.1.16",
   "has_pck": true,
   "has_dll": true,
   "dependencies": [{
