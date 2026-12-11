@@ -39,7 +39,7 @@ public class HengChangShiYuanPower() : SeleePower, ISeleeHook
         HoverTipFactory.FromKeyword(SeleeCardKeyword.GongMing),
     ];
 
-    public async Task AfterGongMingTrigger(Player owner, CardModel triggerCard)
+    public async Task AfterGongMingTrigger(Player owner, CardModel triggerCard, PlayerChoiceContext? choiceContext = null)
     {
         if (owner.Creature == Owner && Owner.HasPower<XingHuanBaoFaPower>() && triggerCard.Type==CardType.Attack)
         {

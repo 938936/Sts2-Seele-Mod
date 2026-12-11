@@ -17,6 +17,8 @@ internal static class SeleeAudio
     private const string RuZhaoLuIntroFile = "ru_zhao_lu_chen_xi.mp3";
     private const string RuZhaoLuGlassFile = "ru_zhao_lu_glass_break.mp3";
     private const string RuWanXinMiYinGuiTuFile = "ru_wan_xin_mi_yin_gui_tu.wav";
+    private const string HuaXuWeiShiFiringFile = "hua_xu_wei_shi_1.wav";
+    private const string HuaXuWeiShiImpactFile = "hua_xu_wei_shi_2.wav";
 
     public static void PlaySweep()
     {
@@ -59,5 +61,31 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return;
         Audio.PlaySfx(RuWanXinMiYinGuiTuFile, volume: -1f);
+    }
+
+    /// <summary>
+    /// Firing sound of "化虚为实". The returned player is cut short when the laser lands, so the
+    /// player lets the "命中时停止播放打出音效" rule work. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayHuaXuWeiShiFiring()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(HuaXuWeiShiFiringFile, volume: -1f);
+    }
+
+    /// <summary>Impact sound of "化虚为实", played the moment the laser hits the target.</summary>
+    public static void PlayHuaXuWeiShiImpact()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(HuaXuWeiShiImpactFile, volume: -1f);
+    }
+
+    /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>
+    public static void StopSfx(AudioStreamPlayer? player)
+    {
+        if (player != null && GodotObject.IsInstanceValid(player))
+        {
+            player.Stop();
+        }
     }
 }

@@ -4,15 +4,29 @@ todo
 开发文档重构
 特效补全
 
+希儿角色使用求解器出现了状态不一致导致重算的情况，请定位原因并修复。
+本地的求解器mod为开发分支，需要离线验证请使用这个地址的求解器代码：C:\Users\joyce\Documents\sts_mods\CombatSolver-RetainRandom
+由于自动战斗太快，未能导出问题包，请从求解器日志中找出最近的实验体战斗日志获取问题包。
+请不要进行实机测试。
+
+请为卡牌“化虚为实”添加特效和音效。
+打出卡牌时播放音效："C:\Users\joyce\Documents\sts_mods\SeleeMod\素材\音效\化虚为实1.wav"
+打出卡牌时，创建一束白色激光，从角色模型右侧中部出发，射向目标敌人，白色激光添加柔光边缘特效。
+激光在0.75秒后命中目标（目标模型中心），命中时停止播放打出音效。
+激光命中时，播放音效："C:\Users\joyce\Documents\sts_mods\SeleeMod\素材\音效\化虚为实2.wav"
+激光命中时，在目标模型中心创建球形爆炸特效，同时产生伤害。
+产生伤害后0.6秒内特效逐渐淡化消失，卡牌打出执行结束。
+爆炸特效参考图：
+注意动画可能被打断，被打断时请不要有残留。
+updream预算100积分。
+meowa预算25积分。
+
 游戏官方发布了新的mod开发规范`https://www.megacrit.com/sts2-mod-rules/`
 请检查本mod是否有违反规范，如果有请尝试解决。
 
 由于新的mod开发规范，mod发布包中不能包含python脚本，请将调整构建配置所有项目中的py脚本移出.pck和.dll发布包中
 
-使用求解器出现了状态不一致导致重算的情况，请定位原因并修复。
-问题包地址：C:\Users\joyce\Desktop\CombatSolver-BugReports\CombatSolver-1.0.9-QUEEN_BOSS-bcd83c6882f5428f9763353302f963ee
-本地的求解器mod为开发分支，需要离线验证请使用这个地址的求解器代码：C:\Users\joyce\Documents\sts_mods\CombatSolver-RetainRandom
-请不要进行实机测试。
+
 
 
 使用求解器出现了意外重算战损增加的情况，请定位原因并修复。

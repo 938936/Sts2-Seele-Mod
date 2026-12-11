@@ -19,7 +19,7 @@ public class LianLiXingPower() : SeleePower, ISeleeHook
         new DynamicVar("BaoFaBlock", 0m),
     ];
 
-    public async Task AfterGongMingTrigger(Player owner, CardModel triggerCard)
+    public async Task AfterGongMingTrigger(Player owner, CardModel triggerCard, PlayerChoiceContext? choiceContext = null)
     {
         if (owner.Creature == Owner)
         {

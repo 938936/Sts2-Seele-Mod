@@ -42,6 +42,15 @@ internal static class SeleePowerRecipes
         /// for symmetry with the other Selee events; <c>triggerCardIdx</c> is always -1 here.
         /// </summary>
         public SeleePowerEvent? OnEnergyReset;
+
+        /// <summary>
+        /// Live <c>AbstractModel.AfterCombatEnd</c> slot, settled once at the simulated victory
+        /// transition (see <see cref="SeleeSim.DispatchCombatVictoryPowers"/>). The engine only ever
+        /// dispatches that hook to relics, so a power that heals the player when the combat ends must
+        /// be credited here — otherwise the solver's route score never sees the post-combat heal and
+        /// simply refuses to play the card.
+        /// </summary>
+        public SeleeCombatVictoryPower? OnCombatVictory;
     }
 
     private static readonly Dictionary<Type, SeleePowerRecipe> ByType = new();
@@ -432,9 +441,10 @@ internal static class SeleePowerRecipes
                     case HotHookMask.AfterCardPlayed:
                         if (args.CardDefId == 0 || args.CardDefId >= rules.Cards.Length || rules.Cards[args.CardDefId].Type != CardType.Attack)
                             return;
-                        int idx = HotCombatEngine.FindPowerIndex(in s, s.Powers[powerIdx].OwnerSlot, def.DefId);
-                        if (idx >= 0 && s.Powers[idx].Amount > 0)
-                            HotCombatEngine.SetPowerAmount(ref s, rules, s.Powers[idx].OwnerSlot, def.DefId, s.Powers[idx].Amount - 1);
+                        // 七拳碎海 is Instanced: decrement this instance, not the first matching one
+                        // (the engine dispatches the hook once per instance, so FindPowerIndex would
+                        // collapse two 2/6 stacks into a single 6).
+                        SeleeSim.DecrementPowerAt(ref s, rules, powerIdx);
                         break;
                 }
             },
@@ -706,6 +716,14 @@ internal static class SeleePowerRecipes
 
         // X-10实验: each turn consumes Amount 量子叠加 stacks to cancel its draw penalty,
         // otherwise reduces the hand draw by Amount. Aux0 = penalty cancelled this turn.
+        //
+        // ⚠ powerIdx 在 BeforeHandDraw 里会失效：把量子叠加扣到 0 时 SetPowerAmount 会把那条能力
+        // 从 s.Powers 中移除（RemovePowerAt 左移压实），而量子叠加是战斗开始由遗物施加的、索引比
+        // X-10 更靠前，于是 `s.Powers[powerIdx].Aux0 = 1` 会写到别的能力上，X-10 自己的 Aux0 仍是 0
+        // → 同一回合的 ModifyHandDraw 仍然扣掉抽牌数（实机已用叠加抵消）。
+        // 问题包 CombatSolver-1.1.0-QUEEN_BOSS-ae463f4e：第 4 回合开始时叠加恰好剩 1 层（扣到 0），
+        // 模拟少抽 1 张 → SEARCH_REUSE_MISS turn=4 reason=state_mismatch field=H[4]/D[*]。
+        // 修法：先记下自己的 (OwnerSlot, DefId)，改完叠加后重新定位再写 Aux0。
         Add(new SeleePowerRecipe
         {
             PowerType = typeof(X10ShiYanPower),
@@ -715,25 +733,33 @@ internal static class SeleePowerRecipes
                 switch (hook)
                 {
                     case HotHookMask.BeforeHandDraw:
+                    {
+                        byte ownerSlot = s.Powers[powerIdx].OwnerSlot;
                         s.Powers[powerIdx].Aux0 = 0;
-                        if (s.Powers[powerIdx].OwnerSlot != 0)
+                        if (ownerSlot != 0)
                             return;
                         int amount = s.Powers[powerIdx].Amount;
                         int dieJia = SeleeSim.DieJiaStacks(in s, rules);
-                        if (dieJia >= amount)
-                        {
-                            ushort dieJiaDef = SeleeSim.PowerDefId(rules, typeof(LiangZiDieJiaPower));
-                            if (dieJiaDef != 0)
-                                HotCombatEngine.SetPowerAmount(ref s, rules, 0, dieJiaDef, dieJia - amount);
-                            s.Powers[powerIdx].Aux0 = 1; // penalty cancelled
-                        }
+                        if (dieJia < amount)
+                            break;
+                        ushort dieJiaDef = SeleeSim.PowerDefId(rules, typeof(LiangZiDieJiaPower));
+                        if (dieJiaDef == 0)
+                            break;
+                        HotCombatEngine.SetPowerAmount(ref s, rules, 0, dieJiaDef, dieJia - amount);
+                        int liveIdx = HotCombatEngine.FindPowerIndex(in s, ownerSlot, def.DefId);
+                        if (liveIdx >= 0)
+                            s.Powers[liveIdx].Aux0 = 1; // penalty cancelled
                         break;
+                    }
 
                     case HotHookMask.ModifyHandDraw:
-                        if (s.Powers[powerIdx].OwnerSlot != 0 || s.Powers[powerIdx].Aux0 != 0)
+                    {
+                        int liveIdx = HotCombatEngine.FindPowerIndex(in s, 0, def.DefId);
+                        if (liveIdx < 0 || s.Powers[liveIdx].Aux0 != 0)
                             return;
-                        args.HandDrawCount = Math.Max(0, args.HandDrawCount - s.Powers[powerIdx].Amount);
+                        args.HandDrawCount = Math.Max(0, args.HandDrawCount - s.Powers[liveIdx].Amount);
                         break;
+                    }
                 }
             },
         });
@@ -904,7 +930,8 @@ internal static class SeleePowerRecipes
                     return;
                 int restore = s.Powers[powerIdx].Aux0;
                 if (restore != 0)
-                    SeleeSim.ApplyVanillaPower(ref s, ref cold, rules, scratch, owner, HotPowerId.StrengthPower, restore, isCardSource: false);
+                    // CustomTemporaryPowerModel.AfterSideTurnEnd 的 ApplyPowerFunc 传的 applier 是 Owner 本身
+                    SeleeSim.ApplyVanillaPower(ref s, ref cold, rules, scratch, owner, HotPowerId.StrengthPower, restore, isCardSource: false, applierSlot: owner);
                 HotCombatEngine.SetPowerAmount(ref s, rules, owner, def.DefId, 0);
             },
         });
@@ -972,11 +999,15 @@ internal static class SeleePowerRecipes
                 int gain = s.Powers[powerIdx].Aux0 != 0
                     ? s.Powers[powerIdx].Aux0
                     : InstanceVar(rules, in s.Powers[powerIdx], def, "XingHuanNengJi", 10);
+                byte ownerSlot = s.Powers[powerIdx].OwnerSlot;
+                ushort thisDefId = def.DefId;
+                int occurrence = SeleeSim.PowerOccurrenceAt(in s, powerIdx);
                 SeleeSim.ApplySeleePower(ref s, ref cold, rules, scratch, 0, typeof(XingHuanNengJiPower), gain, isCardSource: false);
 
-                int idx = HotCombatEngine.FindPowerIndex(in s, 0, def.DefId);
-                if (idx >= 0 && s.Powers[idx].Amount > 0)
-                    HotCombatEngine.SetPowerAmount(ref s, rules, 0, def.DefId, s.Powers[idx].Amount - 1);
+                // 灵羽沐心 is Instanced: consume this instance's own stack. ApplySeleePower above can
+                // remove a lower-indexed 星环能级 (threshold 100), so re-resolve by occurrence instead
+                // of trusting the stale powerIdx.
+                SeleeSim.DecrementPowerOccurrence(ref s, rules, ownerSlot, thisDefId, occurrence);
             },
         });
 
@@ -989,14 +1020,23 @@ internal static class SeleePowerRecipes
         });
 
         // 凋零，只为盛开: heals Amount HP when the combat ends (if the player survived).
+        //
+        // The engine has no dispatch path for a power's AfterCombatEnd hook — HotHookMask.AfterCombatEnd
+        // is only consumed by HotRelics.HandleAfterCombatEnd (per-combat state reset), and vanilla's
+        // post-combat healing is modelled by the relic-only PostCombatRelicHealProfile — so the hook
+        // handler below would never run. Without it the search only saw "-6 HP + 6 愈合" for the card
+        // and never valued the 8/12 HP the power pays back on victory, which is why it was never
+        // played. The heal is therefore settled by SolverCompatPatches.CheckWinConditionPostfix, i.e.
+        // exactly once at the victory transition of the branch that actually played the card
+        // (HealCreature clamps to max HP, matching the solver's monotone post-combat heal model).
         Add(new SeleePowerRecipe
         {
             PowerType = typeof(DiaoLingZhiWeiShengKaiPower),
             HookMask = HotHookMask.AfterCombatEnd,
             CanHealPlayer = true,
-            Hook = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotHookMask hook, int powerIdx, HotPowerDef def, ref HotHookArgs args) =>
+            OnCombatVictory = (ref CombatHotState s, HotRules rules, int powerIdx) =>
             {
-                if (hook != HotHookMask.AfterCombatEnd || s.Powers[powerIdx].OwnerSlot != 0)
+                if (s.Powers[powerIdx].OwnerSlot != 0)
                     return;
                 if ((s.Player.Flags & HotCreatureFlags.Alive) == 0)
                     return;

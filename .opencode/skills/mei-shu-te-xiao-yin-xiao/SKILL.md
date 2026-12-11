@@ -25,6 +25,7 @@ description: 为 Selee mod 开发/修改美术素材、战斗动画、卡牌特�
 14. [本次案例：诞生=终末](#14-本次案例诞生终末)
 15. [本次案例：如朝露，消散于晨曦](#15-本次案例如朝露消散于晨曦)
 16. [本次案例：如晚星，谧引归途](#16-本次案例如晚星谧引归途)
+17. [本次案例：化虚为实](#17-本次案例化虚为实)
 
 ---
 
@@ -268,6 +269,7 @@ float nodeX = endRight - bladeWidth * 0.5f;
 
 - 二段效果：主伤害后 `await Cmd.Wait(0.26f)`，再生成 X 刀光、播放出血音效、`await Cmd.Wait(0.08f)` 后结算真实生命损失。
 - 如果主伤害已击杀所有二段目标，直接 `return`，不要空放音效。
+- **注意**：演出类计时就用 `Cmd.Wait`，不要用 `GetTree().CreateTimer` 绕过。Instant（含 CombatSolver 的 Instant 部署）是游戏机制，用来快速跳过动画；绕过它会让快速测试/自动部署被迫等满演出。
 
 ### 7.4 安全兜底
 
@@ -397,6 +399,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 | 施法后蓝色光圈残留 | 打断动画没有重置 `Fx/Ring` | 用 `fx_reset()` 在所有动画起始帧归零 |
 | 新贴图不生效 | 没跑 Godot import，或 PCK 没重打 | `godot --headless --import` + `dotnet publish -c Debug` |
 | 音效不响 | 路径错/未 import/TestMode | 检查 `ResPath/audio`、`.import`、`TestMode`、`godot.log` |
+| 固定时长演出被压成一帧 | Instant 快速模式（CombatSolver `CombatInstantModePatch` 会把 Combat/Commands 内的 `PrefsSave.FastMode` 读成 `Instant`） | 正常现象，不要用场景树计时器绕过；要看演出就把部署速度切回跟随游戏 |
 | 测试模式/求解器报错 | VFX 在无战斗场景创建节点 | 入口判 `TestMode.IsOn` + `NCombatRoom.Instance == null` |
 | 特效和伤害不同步 | 在 `OnPlay` 开头播放 | 用 `BeforeDamage` + `Cmd.Wait` 对齐命中帧 |
 | 动画切换后姿势残留 | 新动画缺少旧属性轨道 | 起始帧显式归零；避免同一属性重复轨道 |
@@ -447,5 +450,21 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 测试注意：`win_control.py` 一帧 0.65–0.87s，1.5s 演出可能抓不到；**临时把 Open/Hold/Fade 放大到 0.9/2.4/1.2 发布一版**看清开合，再改回 0.4/0.6/0.5。判帧用区域亮度均值。CombatSolver 面板是半透明遮罩，会把左半光环压暗成灰棕色，别当成特效 bug。
 - 详细记录：`docs/开发经验.md` #33。
 - 预算：Updream 实际 25/100 积分；Meowa 未使用（辉光用 PIL 本地派生）。
+
+## 17. 本次案例：化虚为实
+
+需求：打出时播放音效 1；从角色右侧中部射出白色柔光激光，0.6s 后命中目标模型中心；命中瞬间停音效 1、播音效 2、在目标中心生成球形爆炸并同时结算伤害；伤害后 0.6s 内淡出；打断不得残留。
+
+实现要点：
+
+- 素材：只生成**爆炸球**一张（Meowa `image-2.5` detailed 1K 1:1 纯黑底，5 积分，一次成功）；`tools/vfx/make_hua_xu_wei_shi.py` 本地派生 alpha/bloom，并**用 PIL 画**横向高斯光束条（沿 X 均匀），不花积分。
+- 光束（`HuaXuWeiShiBeamVfx`）：`Sprite2D` 开 `RegionEnabled`，`RegionRect` 宽度随进度生长 = 光束长度生长（左端锚在枪口）；两层同纹理（宽柔光 + 窄亮芯）+ 移动的弹头光斑。
+- 爆炸（`HuaXuWeiShiBurstVfx`）：orb + blur bloom + 短白闪，0.10 展开 / 0.05 停留 / 0.45 淡出 = 0.60s；白闪必须短（0.12s），否则命中帧糊成白色。
+- 时序：`OnPlay` 建 presentation（音效 1 + 光束）→ `Cmd.Wait(0.6s)` → `DamageCmd...BeforeDamage(() => presentation.Impact())`（音效 1 `Stop()`、音效 2、爆炸、伤害同帧）→ 等 0.6s。`WithAttackerAnim(null,0f)` + `WithHitFx(null)` 去掉默认挥砍与斩击火花。
+- **计时**：演出就用 `Cmd.Wait`。Instant 模式（含 CombatSolver 的 Instant 部署）下 `Cmd.Wait` 会返回 0ms、动画被跳过，这是**预期行为**；不要用 `GetTree().CreateTimer` 绕过它。
+- 打断：挂 `CombatVfxContainer`，`finally` 里 `Abort()`，节点 20s 自毁兜底；实测飞行中 `kill all` 无残留。
+- 测试：抓帧脚本改成屏幕 `BitBlt` + JPEG（约 30–60FPS），比 `win_control.py screenshot`（~0.9s/帧）快得多；窗口需用 `AttachThreadInput + SetForegroundWindow` 强制前台，否则抓到的是浏览器。
+- 详细记录：`docs/开发经验.md` #37；测试报告 `docs/测试报告/化虚为实特效音效测试_2026-12-11-17-48-45.md`。
+- 预算：Meowa 实际 5/25 积分；Updream 未使用。
 
 

@@ -24,7 +24,7 @@ public class FeiYangDiHen() : SeleeCard(3, CardType.Attack, CardRarity.Uncommon,
     protected override bool ShouldGlowGoldInternal =>
         base.Owner.Creature.HasPower<JianBingDongNengPower>();
 
-    public Task AfterGongMingTrigger(Player owner, CardModel triggerCard)
+    public Task AfterGongMingTrigger(Player owner, CardModel triggerCard, PlayerChoiceContext? choiceContext = null)
     {
         if (owner == Owner)
         {

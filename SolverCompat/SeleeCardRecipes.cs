@@ -103,6 +103,22 @@ internal static class SeleeCardRecipes
 
         // ================= DieJia attack cards =================
 
+        // DieWu (蝶舞): plain single-target attack. The DieJia keyword is only a *listener* —
+        // DieWu.cs has no DieJia trigger in OnPlay, it just returns itself to hand when some other
+        // card fires the event (see OnDieJiaTriggerCards). Leaving this recipe out made the solver
+        // value the card at 0 damage while live it deals its full (powered) damage: the 1.1.0
+        // SLIMED_BERSERKER report showed SEARCH_REUSE_MISS turn=2 field=E0.hp expected={264}
+        // actual={260} (live 12 = 4 x 简并动能 x 易伤 vs. the simulated 0 + 深海 8).
+        Add(new SeleeCardRecipe
+        {
+            CardType = typeof(DieWu),
+            ReferencedPowers = [typeof(LiangZiDieJiaPower)],
+            Effect = (ref CombatHotState s, ref HotColdSidecar? cold, HotRules rules, HotExecScratch scratch, HotCardDef def, int playIdx, int targetEnemySlot, int energySpent) =>
+            {
+                AttackSingle(ref s, ref cold, rules, scratch, playIdx, targetEnemySlot, CardDamage(in s.Cards[playIdx], def), 1);
+            },
+        });
+
         Add(new SeleeCardRecipe
         {
             CardType = typeof(DieJiaDaJi),
@@ -1048,7 +1064,12 @@ internal static class SeleeCardRecipes
                     int applied = ApplyToEnemy(ref s, ref cold, rules, scratch, targetEnemySlot, typeof(ZhuaBuYaYaPower), strengthLoss);
                     if (applied <= 0)
                         return;
-                    ApplyVanilla(ref s, ref cold, rules, scratch, targetSlot, HotPowerId.StrengthPower, -strengthLoss);
+                    // 实机 BaseLib CustomTemporaryPowerModel.BeforeApplied 用的是"经过遗物修正后"的层数
+                    // （不安之灯把 debuff 翻倍时 4→8 会一起把内部力量损失翻倍），所以这里必须用
+                    // ApplyPower 返回的实际增量，而不是卡面基础值。
+                    // isCardSource:false —— 内部这一刀不能再被 不安之灯 翻倍一次：
+                    // UnsettlingLamp.HasDoubledTemporaryPowerSource 会跳过"已翻倍临时力量壳的内部 debuff"。
+                    SeleeSim.ApplyVanillaPower(ref s, ref cold, rules, scratch, targetSlot, HotPowerId.StrengthPower, -applied, isCardSource: false);
                     int idx = SeleeSim.FindLastPowerIndex(in s, targetSlot, SeleeSim.PowerDefId(rules, typeof(ZhuaBuYaYaPower)));
                     if (idx >= 0)
                         s.Powers[idx].Aux0 = s.Powers[idx].Amount; // 累计的临时力量，敌人回合结束时一次性归还

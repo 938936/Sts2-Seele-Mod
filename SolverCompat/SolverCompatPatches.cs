@@ -44,6 +44,17 @@ namespace Selee.SeleeCode.SolverCompat;
 ///     <c>AbstractModel.AfterEnergyReset</c> (白花领域 / 初醒新芽) are dispatched here, i.e. after the
 ///     energy reset but before <c>BeforeHandDraw</c>.
 ///
+/// 13. <c>HotCombatEngine.CheckWinCondition</c> prefix/postfix — Selee powers whose live hook is
+///     <c>AbstractModel.AfterCombatEnd</c> (凋零，只为盛开) heal at the victory transition. The engine
+///     never dispatches that hook to powers, so without this the post-combat heal is invisible to the
+///     route score.
+///
+/// 14 (适配记录 §3.2 的补丁 14). <c>HotCombatEngine.GetInitialCardFlags</c> postfix — the engine's
+///     initial <c>HotCardFlags</c> only knows the vanilla X-cost cards (<c>HotCustomCardId</c> table), so
+///     a Selee X-cost card created inside the simulation (ChoicesParadox option, generated/transformed
+///     cards) lost <c>CostsX</c> while the live card had it → state-key mismatch at the <c>costsX</c>
+///     slot → <c>TURN_SETUP_STATE_MISMATCH</c> + full re-search (and a 0-cost, X = 0 plan).
+///
 /// CombatSolver 1.1.0 removed the Rust combat kernel, so the old
 /// <c>InCombatRustKernelEligibility.AssessHostEligibility</c> patch no longer exists: every combat
 /// the solver simulates already runs in the C# HotKernel.
@@ -145,6 +156,71 @@ internal static class SolverCompatPatches
             harmony.Patch(energyReset, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(EnergyResetPostfix)));
         else
             MainFile.Logger.Warn("[Selee/SolverCompat] 未找到 HotCombatEngine.TriggerAfterEnergyResetPowers(ref CombatHotState, ref HotColdSidecar?, HotRules, HotExecScratch)，白花领域/初醒新芽 的回合开始自伤将失去精确时序。");
+
+        // 14 (适配记录 §3.2 的补丁 13). HotCombatEngine.CheckWinCondition — the victory transition is the
+        //     only point where a power's `AbstractModel.AfterCombatEnd` can be settled: the engine
+        //     dispatches that hook to relics only, and the relic post-combat heal lives in the static
+        //     PostCombatRelicHealProfile
+        //     (see HotCombatEngine.ComputePostCombatRelicHeal). 凋零，只为盛开's heal therefore never
+        //     reached the route score, so the solver only saw its cost (-6 HP, partial 愈合 shield) and
+        //     never played it. Prefix records whether the combat was still running (the once-only
+        //     latch), postfix heals Amount for every Selee power registered with OnCombatVictory.
+        MethodInfo? checkWin = AccessTools.Method(
+            typeof(HotCombatEngine),
+            nameof(HotCombatEngine.CheckWinCondition),
+            [typeof(CombatHotState).MakeByRefType(), typeof(HotRules)]);
+        if (checkWin != null)
+        {
+            harmony.Patch(
+                checkWin,
+                prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(CheckWinConditionPrefix)),
+                postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(CheckWinConditionPostfix)));
+        }
+        else
+        {
+            MainFile.Logger.Warn("[Selee/SolverCompat] 未找到 HotCombatEngine.CheckWinCondition(ref CombatHotState, HotRules)，凋零，只为盛开 的战斗结束回血不会计入路线评分。");
+        }
+
+        // 15 (适配记录 §3.2 的补丁 14). HotCombatEngine.GetInitialCardFlags — the engine derives the
+        //     initial HotCardFlags from the vanilla HotCustomCardId tables (IsEnergyCostXCard /
+        //     IsStarCostXCard). Selee cards import as HotCustomCardId.None, so a Selee X-cost card
+        //     *created inside the simulation* (ChoicesParadox option, generated/transformed cards,
+        //     potions) lost CostsX while the live card had it: the ContinuationStamp key differed at
+        //     the costsX slot (TURN_SETUP_STATE_MISMATCH → full re-search) and the plan also treated
+        //     it as a 0-cost card (X = 0 → no effect). Live-imported cards are unaffected.
+        MethodInfo? initialFlags = typeof(HotCombatEngine).GetMethod(
+            "GetInitialCardFlags",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            binder: null,
+            new[] { typeof(HotCardDef) },
+            modifiers: null);
+        if (initialFlags != null)
+            harmony.Patch(initialFlags, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(InitialCardFlagsPostfix)));
+        else
+            MainFile.Logger.Warn("[Selee/SolverCompat] 未找到 HotCombatEngine.GetInitialCardFlags(HotCardDef)，模拟内生成的希儿 X 费卡会丢掉 CostsX 标记（状态键不一致 + 按 0 费结算）。");
+    }
+
+    /// <summary>
+    /// Latch for <see cref="CheckWinConditionPostfix"/>: tells whether the combat was still running
+    /// before this call, i.e. whether this call is the victory transition. <c>CheckWinCondition</c>
+    /// returns early (without touching the state) once <c>IsInProgress</c> is cleared, so any later
+    /// evaluation of the same won state cannot heal a second time.
+    /// </summary>
+    private static void CheckWinConditionPrefix(ref CombatHotState s, out bool __state)
+        => __state = HotCombatEngine.IsInProgress(in s);
+
+    /// <summary>
+    /// Settles Selee powers' post-combat heals (凋零，只为盛开) the moment the simulated combat is won:
+    /// <c>HealCreature</c> caps at max HP, so this is exactly the monotone post-combat heal the solver
+    /// already applies for Burning Blood / Black Blood — but branch-local, so a route that never played
+    /// the card is not credited. Kept in-state (unlike the relic profile) because the amount only exists
+    /// on the simulated branch; every consumer reads victory HP from the state/summary.
+    /// </summary>
+    private static void CheckWinConditionPostfix(ref CombatHotState s, HotRules rules, bool __state)
+    {
+        if (!__state || s.TerminalOutcome != HotCombatOutcome.Victory)
+            return;
+        SeleeSim.DispatchCombatVictoryPowers(ref s, rules);
     }
 
     /// <summary>
@@ -182,6 +258,13 @@ internal static class SolverCompatPatches
 
         SeleeSim.ApplyEntryUpgradeKeywords(ref card, rules.Cards[defId].Entry);
     }
+
+    /// <summary>
+    /// Re-applies the X-cost bits (<c>CostsX</c> / <c>HasStarCostX</c>) for Selee cards the engine is
+    /// about to instantiate inside the simulation. See <see cref="SeleeSim.ApplyEntryCardFlags"/>.
+    /// </summary>
+    private static void InitialCardFlagsPostfix(HotCardDef def, ref HotCardFlags __result)
+        => SeleeSim.ApplyEntryCardFlags(def, ref __result);
 
     private static readonly string[] VanillaKeywordTokens =
     [
@@ -302,6 +385,8 @@ internal static class SolverCompatPatches
             // Worker-thread-safe: compute per-entry OnUpgrade keyword deltas here, on the main
             // thread, before the search starts (see SeleeSim.ApplyEntryUpgradeKeywords).
             SeleeSim.PrepareUpgradeKeywordDeltas();
+            // Same reason: the per-entry X-cost table read by GetInitialCardFlags' postfix.
+            SeleeSim.PrepareCardFlagEntries();
             HotRulesRepair.RepairRoot(state, ref __result);
         }
         catch (Exception ex)

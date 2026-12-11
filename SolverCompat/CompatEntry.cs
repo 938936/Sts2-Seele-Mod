@@ -116,6 +116,7 @@ public static class CompatEntry
             CheckName(typeof(HotCombatEngine), "GetEffectiveCardTargetType");
             CheckName(typeof(HotCombatEngine), "ResolveMovedCardInPlay");
             CheckName(typeof(HotCombatEngine), "UpgradeCard");
+            CheckName(typeof(HotCombatEngine), "GetInitialCardFlags");
             CheckName(typeof(HotCombatEngine), "TriggerAfterEnergyResetPowers");
             CheckName(typeof(HotCombatEngine), "IsOverOrEnding");
             CheckName(typeof(HotCombatEngine), "IsValidEnemyTarget");

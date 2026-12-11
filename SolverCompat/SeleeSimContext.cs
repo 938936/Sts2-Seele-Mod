@@ -77,6 +77,16 @@ internal delegate void SeleeResultPileAdjuster(
     HotExecScratch scratch,
     int resultIdx);
 
+/// <summary>
+/// Combat-victory settlement for Selee powers whose live hook is <c>AbstractModel.AfterCombatEnd</c>
+/// (凋零，只为盛开). Runs exactly once at the victory transition, see
+/// <see cref="SeleeSim.DispatchCombatVictoryPowers"/> and <c>SolverCompatPatches.CheckWinConditionPostfix</c>.
+/// </summary>
+internal delegate void SeleeCombatVictoryPower(
+    ref CombatHotState s,
+    HotRules rules,
+    int powerIdx);
+
 // ============================================================================
 // Shared simulation helpers for Selee's keyword mechanics (叠加 / 共鸣 / 星环).
 // ============================================================================
@@ -142,6 +152,18 @@ internal static class SeleeSim
     // ========================================================================
 
     /// <summary>
+    /// Applier slot credited for a power application. Live semantics: <c>PowerCmd.Apply</c> records
+    /// the <b>giver</b>, and every Selee card/power applies with <c>base.Owner.Creature</c> (the
+    /// acting player, slot 0) even when the target is an enemy. Passing the target slot instead
+    /// breaks every hook that reads the giver — most visibly vanilla 不安之灯 (UnsettlingLamp),
+    /// which doubles a card-applied enemy debuff only when <c>applier == player</c> and otherwise
+    /// leaves <c>_isFinishedTriggering = false</c> (see the 2026-12 TEST_SUBJECT_BOSS report:
+    /// 量子探索 2 vs 4 + relicCounters 0 vs 1).
+    /// </summary>
+    private static byte ResolveApplierSlot(byte ownerSlot, int applierSlot)
+        => applierSlot >= 0 ? (byte)applierSlot : ownerSlot < 3 ? ownerSlot : (byte)0;
+
+    /// <summary>
     /// Apply a Selee power by type. Returns the applied delta (vanilla stacking semantics).
     /// Logs a warning when the power def is absent from the root (registration failure).
     /// </summary>
@@ -153,7 +175,8 @@ internal static class SeleeSim
         byte ownerSlot,
         Type powerType,
         int amount,
-        bool isCardSource = true)
+        bool isCardSource = true,
+        int applierSlot = -1)
     {
         ushort defId = PowerDefId(rules, powerType);
         if (defId == 0 || amount == 0)
@@ -164,10 +187,11 @@ internal static class SeleeSim
                     $"(预注册缺失?) amount={amount} owner={ownerSlot}");
             return 0;
         }
-        int applied = HotCombatEngine.ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, ownerSlot, defId, amount, isCardSource);
+        byte applier = ResolveApplierSlot(ownerSlot, applierSlot);
+        int applied = HotCombatEngine.ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, applier, defId, amount, isCardSource);
         if (MegaCrit.Sts2.Core.Nodes.NGame.IsMainThread())
             MainFile.Logger.Info(
-                $"[Selee/SolverCompat] ApplySeleePower {powerType.Name} def={defId} amount={amount} owner={ownerSlot} -> applied={applied} powerCount={s.PowerCount}");
+                $"[Selee/SolverCompat] ApplySeleePower {powerType.Name} def={defId} amount={amount} owner={ownerSlot} applier={applier} -> applied={applied} powerCount={s.PowerCount}");
         return applied;
     }
 
@@ -180,12 +204,13 @@ internal static class SeleeSim
         byte ownerSlot,
         CombatSolver.HotKernel.HotPowerId powerId,
         int amount,
-        bool isCardSource = true)
+        bool isCardSource = true,
+        int applierSlot = -1)
     {
         ushort defId = rules.GetPowerDefId(powerId);
         if (defId == 0 || amount == 0)
             return 0;
-        return HotCombatEngine.ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, ownerSlot, defId, amount, isCardSource);
+        return HotCombatEngine.ApplyPower(ref s, ref cold, rules, scratch, ownerSlot, ResolveApplierSlot(ownerSlot, applierSlot), defId, amount, isCardSource);
     }
 
     public static void ApplyVanillaPowerToAllEnemies(
@@ -325,6 +350,39 @@ internal static class SeleeSim
     }
 
     /// <summary>
+    /// Selee powers whose live hook is <c>AbstractModel.AfterCombatEnd</c> (凋零，只为盛开).
+    /// </summary>
+    /// <remarks>
+    /// The engine never dispatches <c>HotHookMask.AfterCombatEnd</c> to powers: the only consumer of
+    /// that hook is <c>HotRelics.HandleAfterCombatEnd</c>, which merely clears per-combat relic state.
+    /// Vanilla post-combat healing (Burning Blood / Black Blood / Meat on the Bone) is modelled
+    /// separately by <c>PostCombatRelicHealProfile</c> because it is relic-driven and static per root,
+    /// but a power's heal amount only exists in the simulated branch that actually played the card.
+    /// So the compat layer settles it at the victory transition itself
+    /// (<c>SolverCompatPatches.CheckWinConditionPostfix</c>): <c>HealCreature</c> clamps to max HP,
+    /// which makes the credit identical to the solver's own monotone post-combat heal model, while
+    /// branches that never played the card are not credited at all.
+    /// </remarks>
+    public static void DispatchCombatVictoryPowers(ref CombatHotState s, HotRules rules)
+    {
+        if ((s.Player.Flags & HotCreatureFlags.Alive) == 0)
+            return;
+
+        for (int i = 0; i < s.PowerCount; i++)
+        {
+            if (s.Powers[i].Amount == 0)
+                continue;
+
+            ushort defId = s.Powers[i].PowerDefId;
+            if (defId == 0 || defId >= rules.Powers.Length || rules.Powers[defId] is not { } def)
+                continue;
+
+            SeleePowerRecipes.SeleePowerRecipe? recipe = SeleePowerRecipes.FindByEntry(def.Entry);
+            recipe?.OnCombatVictory?.Invoke(ref s, rules, i);
+        }
+    }
+
+    /// <summary>
     /// SeleeHook.AfterGongMingTrigger: notify listeners only (no stack cost). Fired by
     /// JianBingDongNeng after a resonance attack, and directly by GongMing cards.
     /// </summary>
@@ -392,6 +450,68 @@ internal static class SeleeSim
         return found;
     }
 
+    /// <summary>
+    /// Decrements exactly the power instance at <paramref name="powerIdx"/> (removing it at 0).
+    ///
+    /// Instanced powers (PowerInstanceType.Instanced, e.g. 七拳碎海/灵羽沐心) may have several
+    /// instances with the same def id on one creature; the live game's PowerCmd.Decrement(this)
+    /// only touches the instance that received the hook. Going through FindPowerIndex /
+    /// SetPowerAmount instead always decrements the *first* instance and collapses the stacks
+    /// (2 + 6 -> 6 instead of 1 + 5), which produced the turn-7 SEARCH_REUSE_MISS on
+    /// TEST_SUBJECT_BOSS.
+    /// </summary>
+    public static void DecrementPowerAt(ref CombatHotState s, HotRules rules, int powerIdx)
+    {
+        if ((uint)powerIdx >= (uint)s.PowerCount)
+            return;
+        int newAmount = s.Powers[powerIdx].Amount - 1;
+        if (newAmount > 0)
+        {
+            s.Powers[powerIdx].Amount = newAmount;
+            return;
+        }
+
+        HotCombatEngine.RemovePowerAt(ref s, powerIdx);
+        s.ActiveHookMask = HotCombatEngine.RecomputeActiveHookMask(in s, rules);
+    }
+
+    /// <summary>Occurrence ordinal (same owner + def id) of the power at <paramref name="powerIdx"/>.</summary>
+    public static int PowerOccurrenceAt(in CombatHotState s, int powerIdx)
+    {
+        if ((uint)powerIdx >= (uint)s.PowerCount)
+            return -1;
+        byte owner = s.Powers[powerIdx].OwnerSlot;
+        ushort defId = s.Powers[powerIdx].PowerDefId;
+        int occurrence = 0;
+        for (int i = 0; i < powerIdx; i++)
+        {
+            if (s.Powers[i].OwnerSlot == owner && s.Powers[i].PowerDefId == defId)
+                occurrence++;
+        }
+        return occurrence;
+    }
+
+    /// <summary>
+    /// Decrements the instance identified by (owner, def, occurrence). Use this when the hook
+    /// mutates <see cref="CombatHotState.Powers"/> before the decrement (e.g. 灵羽沐心 applies
+    /// 星环能级 first, which may remove itself at 100 and shift the live index).
+    /// </summary>
+    public static void DecrementPowerOccurrence(ref CombatHotState s, HotRules rules, byte ownerSlot, ushort defId, int occurrence)
+    {
+        int seen = 0;
+        for (int i = 0; i < s.PowerCount; i++)
+        {
+            if (s.Powers[i].OwnerSlot != ownerSlot || s.Powers[i].PowerDefId != defId)
+                continue;
+            if (seen == occurrence)
+            {
+                DecrementPowerAt(ref s, rules, i);
+                return;
+            }
+            seen++;
+        }
+    }
+
     public static bool IsPlayerSide(in CombatHotState s)
         => s.CurrentSide == HotCombatSide.Player;
 
@@ -423,6 +543,95 @@ internal static class SeleeSim
 
     public static int VarInt(in HotCard card, HotCardDef def, string name, int fallback)
         => HotCombatEngine.GetNamedVarInt(in card, def, name, fallback);
+
+    // ========================================================================
+    // X-cost card entries (CostsX / HasStarCostX initial flags)
+    // ========================================================================
+
+    /// <summary>
+    /// Selee cards whose live model is X-cost (<c>HasEnergyCostX =&gt; true</c>):
+    /// 微光萌新 (WeiGuangMengXin) / 绽放 (ZhanFang) / 盛开不凋零 (ShengKaiBuJuDiaoLing).
+    ///
+    /// This list is the offline-safe floor (no <see cref="ModelDb"/> needed); when the model database
+    /// is available <see cref="PrepareCardFlagEntries"/> widens the sets by scanning every registered
+    /// Selee card, so a newly added X-cost card keeps working without editing this list. Keep it in
+    /// sync for the offline test to cover the new card immediately.
+    /// </summary>
+    private static readonly Type[] EnergyXCostCardTypes =
+    [
+        typeof(Selee.SeleeCode.Cards.WeiGuangMengXin),
+        typeof(Selee.SeleeCode.Cards.ZhanFang),
+        typeof(Selee.SeleeCode.Cards.ShengKaiBuJuDiaoLing),
+    ];
+
+    private static readonly HashSet<string> EnergyXCostEntries = new(StringComparer.Ordinal);
+    private static readonly HashSet<string> StarXCostEntries = new(StringComparer.Ordinal);
+    private static bool _cardFlagEntriesPrepared;
+
+    /// <summary>
+    /// Main-thread preparation of the per-entry "X cost" table (called from the
+    /// <c>BuildFromLive</c> postfix, next to <see cref="PrepareUpgradeKeywordDeltas"/>).
+    /// Search worker threads only read the resulting sets.
+    /// </summary>
+    public static void PrepareCardFlagEntries()
+    {
+        if (_cardFlagEntriesPrepared)
+            return;
+        _cardFlagEntriesPrepared = true;
+
+        foreach (Type cardType in EnergyXCostCardTypes)
+            EnergyXCostEntries.Add(EntryOf(cardType));
+
+        foreach (Type cardType in SeleeCardRecipes.AllCardTypes())
+        {
+            try
+            {
+                CardModel? canonical = ModelDb.GetByIdOrNull<CardModel>(ModelDb.GetId(cardType));
+                if (canonical == null)
+                    continue;
+                string entry = EntryOf(cardType);
+                if (canonical.EnergyCost.CostsX)
+                    EnergyXCostEntries.Add(entry);
+                if (canonical.HasStarCostX)
+                    StarXCostEntries.Add(entry);
+            }
+            catch
+            {
+                // Model database unavailable (offline harness) or the type is not registered:
+                // the explicit list above still covers the known X-cost cards.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Re-applies the "<c>EnergyCost.CostsX</c> / <c>HasStarCostX</c>" bits to the initial card flags
+    /// of a def that the simulation is about to instantiate.
+    ///
+    /// <c>HotCombatEngine.GetInitialCardFlags</c> derives them from <c>HotCustomCardId</c>
+    /// (<c>IsEnergyCostXCard</c> / <c>IsStarCostXCard</c>) — a table of vanilla cards only. Selee cards
+    /// import as <c>HotCustomCardId.None</c>, so without this every Selee X-cost card <em>created
+    /// inside the simulation</em> (ChoicesParadox option, generated/transformed cards, potions)
+    /// would lose <c>CostsX</c> while the live card has it:
+    /// <list type="bullet">
+    /// <item>its <c>ContinuationStamp</c> key differs at the <c>costsX</c> slot →
+    /// <c>TURN_SETUP_STATE_MISMATCH</c> / <c>SEARCH_REUSE_MISS</c> and a full re-search;</item>
+    /// <item>the plan would also treat it as a 0-cost card (X = 0 → no effect), undervaluing it.</item>
+    /// </list>
+    /// Live-imported cards are unaffected (the importer sets the bit from <c>card.EnergyCost.CostsX</c>).
+    /// </summary>
+    public static void ApplyEntryCardFlags(HotCardDef def, ref HotCardFlags flags)
+    {
+        // The sets are keyed by EntryOf(), i.e. exactly the live entry strings, so membership alone
+        // decides (no prefix gate that could drift if BaseLib ever changes the id scheme).
+        string entry = def.Entry;
+        if (entry.Length == 0)
+            return;
+
+        if (EnergyXCostEntries.Contains(entry))
+            flags |= HotCardFlags.CostsX;
+        if (StarXCostEntries.Contains(entry))
+            flags |= HotCardFlags.HasStarCostX;
+    }
 
     // ========================================================================
     // Upgrade keyword deltas

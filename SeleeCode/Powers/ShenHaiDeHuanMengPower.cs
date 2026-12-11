@@ -15,10 +15,10 @@ public class ShenHaiDeHuanMengPower() : SeleePower, ISeleeHook
     public override PowerType Type => PowerType.Buff;
     public override PowerStackType StackType => PowerStackType.Counter;
 
-    public async Task AfterGongMingTrigger(Player owner, CardModel triggerCard)
+    public async Task AfterGongMingTrigger(Player owner, CardModel triggerCard, PlayerChoiceContext? choiceContext = null)
     {
         if(owner.Creature != Owner) return;
         Flash();
-        await CreatureCmd.Damage(new ThrowingPlayerChoiceContext(), base.CombatState.HittableEnemies, base.Amount, ValueProp.Unpowered, base.Owner);
+        await CreatureCmd.Damage(choiceContext ?? new ThrowingPlayerChoiceContext(), base.CombatState.HittableEnemies, base.Amount, ValueProp.Unpowered, base.Owner);
     }
 }
