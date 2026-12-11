@@ -17,6 +17,7 @@ public class GuangYingXiangXie() : SeleeCard(0, CardType.Skill, CardRarity.Uncom
     protected override IEnumerable<IHoverTip> ExtraHoverTips => [
         base.EnergyHoverTip,
         HoverTipFactory.FromCard<LuoYing>(),
+        HoverTipFactory.FromPower<LiangZiTanSuoPower>()
     ];
 
     protected override IEnumerable<DynamicVar> CanonicalVars => [

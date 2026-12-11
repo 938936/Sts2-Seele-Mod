@@ -18,6 +18,7 @@ public class XiaHuaYaoYe() : SeleeCard(1, CardType.Skill, CardRarity.Uncommon, T
     protected override IEnumerable<IHoverTip> ExtraHoverTips => [
         HoverTipFactory.FromKeyword(CardKeyword.Exhaust),
         HoverTipFactory.FromCard<LuoYing>(),
+        HoverTipFactory.FromPower<LiangZiTanSuoPower>()
     ];
 
     protected override IEnumerable<DynamicVar> CanonicalVars => [

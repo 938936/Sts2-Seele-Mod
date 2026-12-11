@@ -14,6 +14,10 @@ namespace Selee.SeleeCode.Cards;
 public class GanLinHuiXiang() : SeleeCard(0, CardType.Attack, CardRarity.Uncommon, TargetType.AnyEnemy)
 {
     public override IEnumerable<CardKeyword> CanonicalKeywords => [SeleeCardKeyword.GongMing];
+    
+    protected override IEnumerable<IHoverTip> ExtraHoverTips => [
+        HoverTipFactory.FromPower<JianBingDongNengPower>(),
+    ];
 
     protected override IEnumerable<DynamicVar> CanonicalVars => [
         new DamageVar(5m, ValueProp.Move),

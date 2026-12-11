@@ -6,6 +6,7 @@ using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.HoverTips;
 using MegaCrit.Sts2.Core.Localization.DynamicVars;
 using MegaCrit.Sts2.Core.ValueProps;
+using Selee.SeleeCode.Powers;
 
 namespace Selee.SeleeCode.Cards;
 
@@ -13,6 +14,7 @@ public class LuoYingXuanWu() : SeleeCard(1, CardType.Skill, CardRarity.Common, T
 {
     protected override IEnumerable<IHoverTip> ExtraHoverTips => [
         HoverTipFactory.FromCard<LuoYing>(),
+        HoverTipFactory.FromPower<LiangZiTanSuoPower>()
     ];
 
     protected override IEnumerable<DynamicVar> CanonicalVars => [
