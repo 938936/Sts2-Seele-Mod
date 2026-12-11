@@ -62,6 +62,8 @@ tools/solver_offline_test/  # Offline HotKernel verification for the SolverCompa
 tools/upload_workshop.ps1      # Workshop release: publish -> validate content/ -> ModUploader upload
                                # (main mod, then the Selee.SolverCompat package)
 tools/verify_release_rules.ps1 # Release gate for the Workshop mod rules
+tools/check_encoding.py        # UTF-8 / .ps1 BOM / CRLF check (`python tools/check_encoding.py`);
+                               # PS 5.1 reads BOM-less .ps1 as ANSI, so Chinese scripts need a BOM
 
 docs/
   开发经验.md            # Hard-won implementation notes (read before implementing unknown effects)
