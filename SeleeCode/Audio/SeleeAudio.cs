@@ -19,6 +19,9 @@ internal static class SeleeAudio
     private const string RuWanXinMiYinGuiTuFile = "ru_wan_xin_mi_yin_gui_tu.wav";
     private const string HuaXuWeiShiFiringFile = "hua_xu_wei_shi_1.wav";
     private const string HuaXuWeiShiImpactFile = "hua_xu_wei_shi_2.wav";
+    private const string SuHuiHaiYuThemeFile = "su_hui_hai_yu_de_yao_lan.mp3";
+    private const string SuHuiHaiYuBurstFile = "su_hui_hai_yu_de_yao_lan_burst.wav";
+    private const string DiaoLingZhiWeiShengKaiFile = "diao_ling_zhi_wei_sheng_kai.mp3";
 
     public static void PlaySweep()
     {
@@ -78,6 +81,35 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return;
         Audio.PlaySfx(HuaXuWeiShiImpactFile, volume: -1f);
+    }
+
+    /// <summary>
+    /// Theme line of "溯回海语的摇篮", played as the tears start falling. The returned player lets
+    /// the card cut the line if the play is interrupted before the impact. Null outside a live
+    /// (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlaySuHuiHaiYuDeYaoLan()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(SuHuiHaiYuThemeFile, volume: -1f);
+    }
+
+    /// <summary>Water shockwave that lands together with the tears hitting the enemies.</summary>
+    public static void PlaySuHuiHaiYuBurst()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(SuHuiHaiYuBurstFile, volume: -1f, pitchVariation: 0.035f);
+    }
+
+    /// <summary>
+    /// Theme line of "凋零，只为盛开", played the moment the card is played. The returned player lets
+    /// the card cut the line if the play is interrupted before the blood drop lands. Null outside a
+    /// live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayDiaoLingZhiWeiShengKai()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(DiaoLingZhiWeiShengKaiFile, volume: -1f);
     }
 
     /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>

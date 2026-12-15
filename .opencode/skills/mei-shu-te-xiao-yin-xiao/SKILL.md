@@ -26,6 +26,8 @@ description: 为 Selee mod 开发/修改美术素材、战斗动画、卡牌特�
 15. [本次案例：如朝露，消散于晨曦](#15-本次案例如朝露消散于晨曦)
 16. [本次案例：如晚星，谧引归途](#16-本次案例如晚星谧引归途)
 17. [本次案例：化虚为实](#17-本次案例化虚为实)
+18. [本次案例：溯回海语的摇篮](#18-本次案例溯回海语的摇篮)
+19. [本次案例：凋零，只为盛开](#19-本次案例凋零只为盛开)
 
 ---
 
@@ -467,4 +469,35 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 详细记录：`docs/开发经验.md` #37；测试报告 `docs/测试报告/化虚为实特效音效测试_2026-12-11-17-48-45.md`。
 - 预算：Meowa 实际 5/25 积分；Updream 未使用。
 
+## 18. 本次案例：溯回海语的摇篮
 
+需求：打出时播放语音；背景在 0.9s 内变黑、**角色模型渐隐**；**一颗**淡蓝窄泪滴从敌群中间上方缓缓下落，开始播放 2.8s 后命中，向左右炸开淡蓝水爆覆盖全部敌人、同时播放爆炸音效并**在同一帧结算伤害**；爆炸后 1s 内消散、背景恢复、角色重现；打断不残留、立即还原。
+
+实现要点：
+
+- 素材：Meowa `image-2.5` 生成泪滴（1:1）与横向冲击波（16:9）各一张（实际 10/30 积分），`tools/vfx/make_su_hui_hai_yu.py` 本地派生 alpha/bloom；**泪滴变浅要在贴图侧把 RGB 向淡蓝混合 55%**（运行时 modulate 只能变暗），**变窄用精灵 `scale.x = 0.68`**。
+- 音效：`sfx-generate` 连续失败时改用**免费离线合成库**（`audio sfx-download --id pf_explosionBig/pf_explosion/pf_splash/pf_diveSplash`，0 积分），本地做 水花+巨型爆炸+低通层+入水尾，再叠三层 slap echo 和「指数衰减噪声 IR」卷积混响 → 2.4s 长尾；「短促」反馈就靠混响 + 长淡出解决。
+- 背景只压 `%BgContainer.Modulate`；角色只改 `creatureNode.Visuals.Modulate` 的 alpha（血条/能力图标保留）。
+- 单泪滴：`TryMeasureGroup()` 取所有可命中敌人的 `VfxSpawnPosition` 求群中心/跨度/最大高度；冲击波只生成一个，宽度 `max(1100, 跨度+760)`，`SuHuiHaiYuBurstVfx` 用 `width/1536` 换算 `scale.x`。
+- 时序：`await presentation.WaitFallAsync()`（`Cmd.Wait(2.8)`）→ `DamageCmd...BeforeDamage(() => { presentation.Impact(); ... })`，伤害与爆炸同帧；`.WithAttackerAnim(null,0f)` + `.WithHitFx()` 去默认挥砍与火花。
+- 打断：`finally { presentation?.Abort(); }` 硬复位（先 `IsInstanceValid` 保护），节点挂 `CombatVfxContainer`，20s 自毁兜底。
+- 测试：CombatSolver `deploymentFastMode=Instant` 会让 `Cmd.Wait` 0ms 返回、整段演出被跳过 —— 必须改成「跟随游戏」才看得到；抓帧用 PIL `ImageGrab` + `AttachThreadInput` 强制前台（约 20 FPS）；`kill all` / `save_and_quit` 会排在出牌之后，无法用来打断演出。
+- 详细记录：`docs/开发经验.md` #43；测试报告 `docs/测试报告/溯回海语的摇篮特效音效测试_2026-12-14-22-30-04.md`。
+- 预算：Meowa 实际 10/30 积分（泪滴 5 + 冲击波 5，音效走免费离线库）；Updream 未使用。
+
+---
+
+## 19. 本次案例：凋零，只为盛开
+
+需求：打出时播放指定音效；一个小型血滴从角色上方落下，0.7s 后命中角色并同帧触发失去生命值；随后一朵白花包裹角色、逐渐盛开，特效播完后才获得能力；整段动画 3s（做成变量）。Updream 200 / Meowa 30。后续调整为血滴 0.5s / 总时长 2.8s（只改 `DropSeconds` 与 `TotalSeconds`，白花时长不变）。
+
+实现要点：
+
+- 素材：**只让 AI 画「单片花瓣」**（Updream `qwen-image-3.0-pro`，3:4 1K 纯黑底、无参考图，宽瓣 + 细长弯尖瓣各一张，20 积分/张）。整朵花由代码把同一片花瓣按角度扇形排开，每片独立转动 —— 真正的「逐渐盛开」。`tools/vfx/make_diao_ling.py` 本地派生：alpha = 亮度、**颜色反预乘**（普通混合不出现黑边）、花瓣基部中心移到贴图水平中心（精灵以底边中点为轴旋转）、同布局辉光。血滴 / 溅血小滴 / 闪光 / 柔光全部 PIL 画。
+- 结构：`DiaoLingZhiWeiShengKaiPresentation`（导演）+ `DiaoLingBloodDropVfx` + `DiaoLingFlowerVfx`（后层挂 `BackCombatVfxContainer`，前层挂导演下面盖住腿）。
+- **总时长由导演自己的时钟保证**：血滴和两层花都由导演 `_Process` 的累计时间定位，卡牌用 `Task.WhenAny(导演完成, Cmd.Wait(剩余))` 等待，所以总时长恒为 `TotalSeconds`，不受 `CreatureCmd.Damage` 自身耗时影响；Instant 模式仍立即结算。导演在到点后多活 0.6s 让粒子自然消失。
+- 时序：`WaitDropAsync()` → `Impact()` + `CreatureCmd.Damage`（同帧）→ `WaitBloomAsync()` → `PowerCmd.Apply` ×2；`finally { presentation?.Abort(); }`（未命中才截断音效）。
+- 踩过的坑：① **前层花瓣盖住血条**（血条就在脚底下方 16–27 单位）→ 花瓣基点抬到脚底上方 6 单位；② 花瓣按 `Hitbox.Size.Y` 算会偏大（Bounds 352 > 可见模型约 262）；③ 三次方 ease-out 让花「提前开完」→ 改二次 ease-out 并拉长展开区间；④ 缩到 1/3 又旋转的花瓣要开 mipmaps（改 `.import` 的 `mipmaps/generate` 后重新 import）。
+- 测试：`sts2-agent` 的 HTTP `/action` 只认 `card_index`（不认 `card_cid`）；`win_control.py click` 没有 `--client`；求解器面板要收起才能看清花。
+- 详细记录：`docs/开发经验.md` #44；测试报告 `docs/测试报告/凋零只为盛开特效音效测试_2026-12-15-11-40-53.md`。
+- 预算：Updream 实际 40/200 积分（两次带参考图的请求 `INTERNAL_ERROR` 失败、不计费）；Meowa 未使用。
