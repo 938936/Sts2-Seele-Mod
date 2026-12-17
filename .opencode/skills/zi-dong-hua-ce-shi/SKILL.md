@@ -13,11 +13,12 @@ description: 使用 sts2-agent MCP 工具在游戏内对杀戮尖塔2模组进�
 2. [前置检查](#前置检查)
 3. [启用游戏控制台](#启用游戏控制台)
 4. [常用控制台命令](#常用控制台命令)
-5. [测试流程（状态优先）](#测试流程状态优先)
-6. [判定与常见坑](#判定与常见坑)
-7. [窗口控制脚本（截图/点击/输入）](#窗口控制脚本截图点击输入)
-8. [生成测试报告](#生成测试报告)
-9. [完整示例：卡牌 BOSS 战测试](#完整示例卡牌-boss-战测试)
+5. [求解器（CombatSolver）控制指令](#求解器combatsolver控制指令)
+6. [测试流程（状态优先）](#测试流程状态优先)
+7. [判定与常见坑](#判定与常见坑)
+8. [窗口控制脚本（截图/点击/输入）](#窗口控制脚本截图点击输入)
+9. [生成测试报告](#生成测试报告)
+10. [完整示例：卡牌 BOSS 战测试](#完整示例卡牌-boss-战测试)
 
 ## 核心原则
 
@@ -96,6 +97,40 @@ description: 使用 sts2-agent MCP 工具在游戏内对杀戮尖塔2模组进�
 
 BOSS 与遭遇 ID 可从 `get_game_state` 的 `run.boss_id`、`get_run_summary` 或 `list_entities` 获取。
 
+## 求解器（CombatSolver）控制指令
+
+启用 `Selee.SolverCompat` 兼容包后，游戏控制台提供 `solver` 指令，用于在自动化测试中直接控制战斗路线求解器。**控制求解器一律使用本节的 `solver` 指令，不要再用 `win_control.py` 点击求解器面板/按钮**（面板遮挡、DPI 坐标换算、点击时序都容易出错，而且隐藏面板后也无法点击）。
+
+| 指令 | 说明 |
+| --- | --- |
+| `solver on` / `solver off` / `solver toggle` | 开启/关闭/切换求解器（等同面板标题栏「求解器：开/关」；持久化到求解器设置文件） |
+| `solver panel show` / `solver panel hide` / `solver panel toggle` | 显示/隐藏/切换求解器悬浮面板（等同 `Ctrl+F9`；隐藏意图跨战斗保持，重启游戏后恢复显示） |
+| `solver auto on` / `solver auto off` / `solver auto toggle` | 开启/停止当前战斗的「全自动」执行（仅战斗中可用；开启前须 `solver on`） |
+| `solver speed follow` / `normal` / `fast` / `instant` | 设置自动出牌速度：跟随游戏（默认）/ 正常 / 快速 / 瞬间；持久化保存，**下次执行部署生效** |
+| `solver status` | 打印当前状态：`solver=... panel=... full_auto=... speed=... combat=...` |
+
+说明与别名：
+
+- `solver speed system` / `followgame` / `follow_game` 等价于 `follow`；也支持中文值 `跟随系统` / `正常` / `快速` / `瞬间`。`solver speed` 不带参数时打印当前速度。
+- `solver panel` 也接受 `on` / `off` 作为 `show` / `hide`；`solver on/off` 也接受 `enable/disable`。
+- `solver auto on` 仅在战斗进行中、玩家可出牌阶段且求解器已开启时成功；其他情况返回失败并说明原因，不会自动开始战斗。
+- `solver speed instant` 会启用求解器的 `CombatInstantModePatch`：战斗内 `PrefsSave.FastMode` 被读成 `Instant`，`Cmd.Wait` 等演出等待会直接 0ms 返回、动画被跳过；要观察美术特效/动画时必须设为 `normal`（或按需 `follow`/`fast`）。
+- `solver panel hide` 只隐藏悬浮面板，**不会停止**求解器计算或全自动执行；需要观察路线时用 `solver panel show` 恢复（也可按 `Ctrl+F9`）。
+- `solver on/off` 与 `solver speed ...` 会写入求解器设置（`user://combat_solver_settings.json`）；测试结束按需恢复（速度通常恢复 `follow`，求解器恢复测试前状态）。
+
+典型场景（验证美术/特效开发结果，避免动画被瞬间跳过、面板遮挡特效）：
+
+```powershell
+Invoke-Cmd 'solver on'            # 需要求解器自动出牌时先开启
+Invoke-Cmd 'solver speed normal'  # 强制正常速度，避免 Instant 把演出跳过
+Invoke-Cmd 'solver panel hide'    # 隐藏半透明面板，避免遮挡特效/抓帧
+Invoke-Cmd 'solver auto on'       # 进入战斗后开启全自动（让求解器自动出牌）
+# ... 观察 / 抓帧 / 判定 ...
+Invoke-Cmd 'solver auto off'      # 收尾：停止全自动
+Invoke-Cmd 'solver panel show'    # 恢复面板
+Invoke-Cmd 'solver speed follow'  # 恢复默认速度（或恢复用户原设置）
+```
+
 ## 测试流程（状态优先）
 
 1. **进入对局**：
@@ -107,7 +142,7 @@ BOSS 与遭遇 ID 可从 `get_game_state` 的 `run.boss_id`、`get_run_summary` 
 5. **通过 `act` 执行被测操作**：出牌优先用 `card_cid`（避免索引漂移），`play_card` 配 `card_index` 或 `card_cid`；可用 `then` 串联已知步骤，但遇到未知抽牌/选择前停止。
 6. **读操作后 state**，计算差值，对照设计预期判定。
 7. **覆盖正反用例**：条件触发 vs 不触发、有增益/易伤 vs 无、单目标 vs 群体等。
-8. **收尾**：可用控制台 `win`/`kill` 结束战斗；按需恢复调试开关。
+8. **收尾**：可用控制台 `win`/`kill` 结束战斗；按需恢复调试开关；使用求解器时用 `solver` 指令恢复面板/速度/开关状态（见「求解器（CombatSolver）控制指令」）。
 
 ## 判定与常见坑
 
@@ -121,6 +156,8 @@ BOSS 与遭遇 ID 可从 `get_game_state` 的 `run.boss_id`、`get_run_summary` 
 ## 窗口控制脚本（截图/点击/输入）
 
 `scripts/win_control.py` 是一个零第三方依赖（仅 `ctypes`+`zlib`）的 Windows 窗口控制脚本，作为 `sts2-agent` 的**UI 层补充**，专门用于 **`sts2-agent` 工具无法实现的操作**：例如与**其它 mod 提供的 UI 联动**的界面交互——第三方 mod 的自定义面板/按钮/输入框、设置窗口、商店或事件里的额外控件等，`sts2-agent` 的 `available_actions` 不会覆盖这些界面。此时用它截图定位、点击、输入来完成交互。普通游戏内操作仍优先用 `sts2-agent`（数值 state 更可靠），脚本只在工具覆盖不到的 UI 层兜底。
+
+> **求解器例外**：CombatSolver 的开关、面板显示/隐藏、全自动、出牌速度用控制台 `solver` 指令控制（见「求解器（CombatSolver）控制指令」），不要用 `win_control.py` 点击求解器面板或按钮。
 
 按窗口标题子串（或 `--hwnd`）定位窗口。坐标默认按客户区左上角计算（`--screen` 改为屏幕绝对坐标），DPI 已做 per-monitor aware 处理。
 
@@ -167,7 +204,7 @@ python $S activate --title "Slay the Spire 2"                     # 切到前台
 5. **点击后必须验证**：读取该按钮的 `text`/`disabled` 等属性，或用 `sts2-agent` 的 state 判断效果是否发生；未变化说明坐标仍错，重新按第 2 步定位，不要盲目重复同一坐标。
 6. **禁止调用 `warp_mouse`** 等可能触发原生异常的反射方法探测坐标，实测会使游戏崩溃；用只读属性定位即可。
 
-> 案例（CombatSolver「全自动」按钮）：面板为 `CanvasLayer`，按窗口像素布局。误用未启用 DPI 的脚本得到逻辑 `1708×960`，据此算出的坐标全部点偏；改用物理窗口 `2562×1440` 且按 `get_screen_position()`（缩放=1）取中心，得到按钮中心 `(118, 757)`，点击即成功触发全自动。
+> 案例（第三方 mod 的 `CanvasLayer` 面板）：面板按窗口像素布局。误用未启用 DPI 的脚本得到逻辑 `1708×960`，据此算出的坐标全部点偏；改用物理窗口 `2562×1440` 且按 `get_screen_position()`（缩放=1）取中心才点中。**求解器面板/按钮不要用窗口点击**，改用控制台 `solver` 指令。
 
 ## 生成测试报告
 

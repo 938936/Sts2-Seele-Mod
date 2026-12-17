@@ -22,6 +22,9 @@ internal static class SeleeAudio
     private const string SuHuiHaiYuThemeFile = "su_hui_hai_yu_de_yao_lan.mp3";
     private const string SuHuiHaiYuBurstFile = "su_hui_hai_yu_de_yao_lan_burst.wav";
     private const string DiaoLingZhiWeiShengKaiFile = "diao_ling_zhi_wei_sheng_kai.mp3";
+    private const string KuaGuoHeiYeSwingFile = "kua_guo_hei_ye_slash.mp3";
+    private const string KuaGuoHeiYeImpactFile = "kua_guo_hei_ye_impact.mp3";
+    private const string TianZhuiDeXingHuiFile = "tian_zhui_de_xing_hui.wav";
 
     public static void PlaySweep()
     {
@@ -110,6 +113,31 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return null;
         return Audio.PlaySfx(DiaoLingZhiWeiShengKaiFile, volume: -1f);
+    }
+
+    /// <summary>
+    /// Bright metallic swing of 「跨过黑夜的晨曦」, played while the phantom scythe comes down. The
+    /// returned player lets the card cut it if the play is interrupted before the hit. Null outside a
+    /// live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayKuaGuoHeiYeSwing()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(KuaGuoHeiYeSwingFile, volume: -1.5f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>Heavy slam that lands together with the scythe hit and the damage.</summary>
+    public static void PlayKuaGuoHeiYeImpact()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(KuaGuoHeiYeImpactFile, volume: -0.5f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>Sound of 「天坠的星辉」, played once each time a meteor spawns.</summary>
+    public static void PlayTianZhuiDeXingHui()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(TianZhuiDeXingHuiFile, volume: -1f, pitchVariation: 0.03f);
     }
 
     /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>

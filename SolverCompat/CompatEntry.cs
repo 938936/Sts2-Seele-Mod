@@ -18,6 +18,9 @@ public static class CompatEntry
 {
     private static bool _installed;
 
+    /// <summary>True once the compat layer installed (and its solver seams passed verification).</summary>
+    public static bool IsInstalled => _installed;
+
     /// <summary>Called from <see cref="SolverCompatInit"/> once the game loaded this mod.</summary>
     public static void Install()
     {
@@ -123,6 +126,14 @@ public static class CompatEntry
             CheckName(typeof(HotRootBuilder), "BuildFromLive");
             CheckName(typeof(HotImportSupport), "IsSemanticVar");
             CheckName(typeof(HotRelics), "DispatchRelicHook");
+            CheckName(typeof(SolverController), "SetSolverDisabled");
+            CheckName(typeof(SolverController), "SetFullAuto");
+            CheckName(typeof(SolverSettings), "Update");
+            CheckName(typeof(SolverOverlay), "ToggleVisibilityFromShortcut");
+            if (AccessTools.Field(typeof(SolverOverlay), "_userHiddenFromShortcut") == null)
+                missing.Add("SolverOverlay._userHiddenFromShortcut (field)");
+            if (AccessTools.Field(typeof(SolverOverlay), "_layer") == null)
+                missing.Add("SolverOverlay._layer (field)");
 
             if (AccessTools.TypeByName("CombatSolver.HotKernel.HotRootBuilder+BuilderContext") == null)
                 missing.Add("HotRootBuilder+BuilderContext (type)");

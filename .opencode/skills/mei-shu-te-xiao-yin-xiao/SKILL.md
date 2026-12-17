@@ -84,7 +84,6 @@ updream task get <task_id>
 
 注意：
 
-- API Key 保存在 `~/.updream/cli.json`，不要写入仓库、脚本或聊天。
 - 生成角色姿势时要求纯绿底（`#00FF00`），方便本地抠图；当前可用的图片模型不一定支持透明背景。
 - 生成后先检查构图、姿势、武器完整性，再进入 `tools/character_anim/` 处理。
 
@@ -244,6 +243,7 @@ var texture = ResourceLoader.Load<Texture2D>(path, null, ResourceLoader.CacheMod
 
 - 挂到 `NCombatRoom.Instance.CombatVfxContainer`，它是战斗 VFX 容器，位于战斗场景之上。
 - 单敌特效用 `enemy.GetCreatureNode().VfxSpawnPosition`。
+- **特效大小固定**：特效的尺寸（缩放、半径、大小等）应使用固定值，**不随敌人大小变化**（不要按 `Hitbox.Size.Y`、`Bounds`、目标高度等动态计算）。仅当用户明确要求时才随目标大小缩放。敌人位置只用于计算特效的覆盖范围/锚点（最左/最右、群中心等）。
 - 横扫类特效必须按敌人包围范围计算，不能写死屏幕宽度：
 
 ```csharp
@@ -381,7 +381,7 @@ dotnet publish -c Debug
 
 ## 12. 提交前检查
 
-- 不要提交 API Key、`.env`、`~/.updream/cli.json`。
+- 不要提交 API Key、`.env` 等凭据文件。
 - 扫描暂存区：
 
 ```powershell
@@ -404,6 +404,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 | 固定时长演出被压成一帧 | Instant 快速模式（CombatSolver `CombatInstantModePatch` 会把 Combat/Commands 内的 `PrefsSave.FastMode` 读成 `Instant`） | 正常现象，不要用场景树计时器绕过；要看演出就把部署速度切回跟随游戏 |
 | 测试模式/求解器报错 | VFX 在无战斗场景创建节点 | 入口判 `TestMode.IsOn` + `NCombatRoom.Instance == null` |
 | 特效和伤害不同步 | 在 `OnPlay` 开头播放 | 用 `BeforeDamage` + `Cmd.Wait` 对齐命中帧 |
+| 特效随敌人忽大忽小 | 按目标 `Hitbox.Size.Y` / `Bounds` 动态算尺寸 | 尺寸用固定值（用户要求时才随目标缩放）；敌人位置只用于覆盖范围/锚点 |
 | 动画切换后姿势残留 | 新动画缺少旧属性轨道 | 起始帧显式归零；避免同一属性重复轨道 |
 
 ## 14. 本次案例：诞生=终末
@@ -501,3 +502,26 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 测试：`sts2-agent` 的 HTTP `/action` 只认 `card_index`（不认 `card_cid`）；`win_control.py click` 没有 `--client`；求解器面板要收起才能看清花。
 - 详细记录：`docs/开发经验.md` #44；测试报告 `docs/测试报告/凋零只为盛开特效音效测试_2026-12-15-11-40-53.md`。
 - 预算：Updream 实际 40/200 积分（两次带参考图的请求 `INTERNAL_ERROR` 失败、不计费）；Meowa 未使用。
+
+---
+
+## 20. 本次案例：跨过黑夜的晨曦
+
+需求：打出时生成蓝色镰刀虚影，抡出一道半圆刀光从上往下斩击目标，命中时造成伤害；斩击过程播放明亮金属挥砍音效，命中时播放沉重砸击命中音效。效果参考卡图（角度调整为从左往右）。预算 Updream 200 / Meowa 30。
+
+实现要点：
+
+- 素材：Updream `qwen-image-3.0-pro` 1:1 1K 生成 **蓝色能量镰刀虚影**（纯黑底，20 积分；带参考图请求 `INTERNAL_ERROR` 未计费）；Meowa `image-2.5` detailed 1K 16:9 生成 **半圆月牙刀光**（白蓝核心，5 积分）；Meowa `audio sfx-generate` 生成 `kua_guo_hei_ye_slash.mp3`（金属斩击）与 `kua_guo_hei_ye_impact.mp3`（沉重砸击）各 4 积分。命中爆闪 `kua_guo_hei_ye_impact.png` 由 `tools/vfx/make_kua_guo_hei_ye.py` 用 numpy 本地绘制（放射星芒 + 光核，0 积分）。
+- 派生：黑底图 alpha = 亮度（带 gamma 保留辉光）+ 裁边，另存一张同布局高斯模糊 bloom；缩放过且会旋转的贴图在 `.import` 里开 `mipmaps/generate=true` 并重新 import（否则 `Reduce` 缩放后锯齿明显）。
+- **挥砍的几何解算（关键）**：镰刀绕握柄末端旋转（`Node2D` 枢轴，贴图平移到握柄在原点），并把握柄放在 `hitPoint - Rotate(bladeVector, EndRotation)`，使末帧刀刃末端正好落在目标中心；刀光起点 = `hitPoint + Rotate(bladeVector, WindupRotation) - Rotate(bladeVector, EndRotation)`，即**从镰刀起始帧的刀刃位置出发**，让「挥砍的武器」与「月牙刀光」读成一个连贯动作，而不是两团各自播放的特效。角度：起手 -0.45 rad（刀举在左上方），落点 +1.45 rad（顺时针抡到目标）。
+- 结构：`KuaGuoHeiYeSlashVfx`（镰刀 + 刀光 + 一条 Tween 时间轴，`ImpactSeconds=0.42f`）、`KuaGuoHeiYeImpactVfx`（命中爆闪 + `Line2D` 火花）、`KuaGuoHeiYeDeChenXiPresentation`（导演：挂 `CombatVfxContainer`、挥砍音效、`WaitSwingAsync`/`Impact`/`WaitDissolveAsync`/`Abort`、20s 自毁兜底）。
+- 时序：`OnPlay` 建导演（仅 `LocalContext.IsMe(Owner)`）→ `await WaitSwingAsync()`（`Cmd.Wait(0.42f)`）→ `DamageCmd.Attack(...).WithHitFx().BeforeDamage(() => presentation?.Impact())`：命中帧爆闪 + 砸击音效 + 伤害同帧；随后 `await WaitDissolveAsync()`；`finally { presentation?.Abort(); }`（未命中才截断挥砍音效并 `Dissolve()`）。`WithHitFx()` 无参即去掉原版命中火花，保留默认攻击动作。
+- 测试：`sts2-agent` 的 HTTP `/action` 出牌必须用 `card_index`（不是 `card_cid`）。抓帧：`ImageGrab` 只有 ~5 FPS，BitBlt/StretchBlt 对 Godot 交换链窗口返回全黑；**改用 `PrintWindow(hwnd, hdc, 2)`（PW_RENDERFULLCONTENT）** 约 14–18 FPS，足够看清 0.7s 的演出。把出牌动作直接写进抓帧脚本（线程录制 + 主线程定时 POST `/action`），避免工具往返延迟错过特效。
+- 详细记录：`docs/开发经验.md` #45；测试报告 `docs/测试报告/跨过黑夜的晨曦特效音效测试_2026-12-16-16-28-44.md`。
+- 预算：Updream 实际 20/200 积分；Meowa 实际 13/30 积分（5 + 4 + 4）。
+
+**修订（同日，按反馈重做，详见 `docs/开发经验.md` #45 修订段）：** ① `Sprite2D` 以中心为原点，锚点像素落在节点原点的偏移是 `(centerPx - anchorPx) * scale`，不是 `-anchorPx * scale`（旧版旋转中心偏掉导致劈到目标右边、朝向反）；② 刀光改为以枢轴为圆心的 4 层加色 `Line2D` 半圆环带（外晕/柔光/亮体/白芯），`_Process` 每帧按摆角重建 `θ_start → θ` 点列、宽度曲线尾细、渐变尾透明，弧头 = 刀刃切点；③ 不再使用 `kua_guo_hei_ye_arc*.png`（已删除）。复测报告 `docs/测试报告/跨过黑夜的晨曦特效修复测试_2026-12-16-17-18-57.md`。
+
+**再修订（第二轮反馈）：** ① 镰刀贴图反了（刃尖向后勾）→ `Sprite2D.FlipH = true` 水平镜像，锚点 U 同步改成 `1-U`；② 圆弧半径 +60%：`SizeScale = 1.6f`，`_radius = clamp(0.93·目标高度, 230, 330) * 1.6`。报告：`docs/测试报告/跨过黑夜的晨曦特效调整测试_2026-12-16-17-34-14.md`。
+
+**再修订（第三轮反馈）：** 特效大小固定，不再随目标 Hitbox 高低变化——固定为墨影幻灵（Vantom）对应大小（`FixedTargetSize = 120f`，其 Bounds 441 × Visuals.Scale 0.25 ≈ 110 → 旧规则下限 120 → 半径 368）。报告：`docs/测试报告/跨过黑夜的晨曦特效固定大小测试_2026-12-17-11-53-27.md`。

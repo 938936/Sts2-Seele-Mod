@@ -1,6 +1,6 @@
 ---
 name: workshop-upload
-description: 把希儿 mod（Selee）发布到 Steam 创意工坊的完整流程：同步版本号与更新日志、撰写 changeNote、publish 并把构建产物同步到上传工作区、执行 ModUploader 上传、上传后验证与失败排查。适用于发布新版本、更新工坊简介/封面、上传工作区损坏或 ModUploader 报错等情况。Triggers on keywords: 创意工坊, 工坊上传, 上传mod, 发布版本, workshop, changeNote.
+description: 把希儿 mod（Selee）发布到 Steam 创意工坊的完整流程：同步版本号与更新日志、撰写 changeNote、publish 并把构建产物同步到上传工作区、执行 ModUploader 上传、上传后验证与失败排查。适用于发布新版本、更新工坊简介/封面、上传工作区损坏或 ModUploader 报错等情况。Triggers on keywords： 创意工坊, 工坊上传, 上传mod, 发布版本, workshop, changeNote.
 ---
 
 # 创意工坊发布
@@ -105,17 +105,20 @@ git log --oneline -10
 
 写法要求：
 
+- 参考`更新日志\更新日志.md`中最新版本的更新内容编写
 - 中文、面向玩家，一条描述一个玩家可感知的变化。
 - 不写文件名、类名、补丁点、RNG 实现等内部信息。
+- 只需要简要说明更新的功能和修复的问题，不需要说明细节和实现方法。
 - 用 `新增：` / `修复：` / `调整：` / `适配：` 开头；存读档、旧存档兼容等迁移问题单独一条。
-- 纯文本即可（Steam 不渲染 Markdown），`\n` 分行，1~6 条，每条一行。
+- 纯文本即可（Steam 不渲染 Markdown），`\n` 分行，每条一行。
 - 不确定哪些改动对玩家可见时，先向用户确认摘要。
-- 同时把同样的内容写进 `更新日志\更新日志.md`（那边可以用 Markdown 列表）。
 
 示例：
 
 ```json
-"changeNote": "新增：希儿战斗动画与「诞生=终末」特效音效。\n修复：施放技能牌与能力牌时角色缺少施法动画。"
+{
+  "changeNote": "新增：希儿战斗动画与「诞生=终末」特效音效。\n修复：施放技能牌与能力牌时角色缺少施法动画。"
+}
 ```
 
 ### 3. 构建并上传
