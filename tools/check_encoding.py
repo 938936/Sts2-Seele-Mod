@@ -117,7 +117,7 @@ def check_file(path: Path, root: Path) -> list[str]:
 
 
 def main() -> int:
-    # 中文输出在 Windows 上默认按 GBK 写 stdout，调用方按 UTF-8 读取会乱码（见开发经验 #13）
+    # 中文输出在 Windows 上默认按 GBK 写 stdout，调用方按 UTF-8 读取会乱码（见 docs/开发经验/工程与排错/Python脚本中文输出乱码-stdout.reconfigure-encoding-utf-8-PowerShell-GBK.md）
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except (AttributeError, OSError):

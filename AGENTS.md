@@ -51,13 +51,14 @@ Selee/                  # Godot resources (excluded from C# compilation)
     zhs/                # Chinese localization JSONs (cards, powers, relics, etc.)
     eng/                # English localization JSONs
 
-tools/character_anim/   # Battle-visual asset pipeline (see docs/开发经验.md #28)
+tools/character_anim/   # Battle-visual asset pipeline (see docs/开发经验/美术特效音效/自定义角色战斗动态形象-Godot动画场景-AnimationPlayer-绿幕抠图-动画调优.md)
                         # source/ (Updream green-screen art) -> Selee/images/scenes/anim/
                         # process_sprites.py, build_scene.py, validate_scene.gd
 tools/solver_offline_test/  # Offline HotKernel verification for the SolverCompat layer: synthetic combat
                             # root + real recipes/patches, no game launch. Run after touching any
                             # turn-start recipe or play-resolution patch (see docs/求解器适配记录.md
-                            # §5.6, 开发经验 #34/#35)
+                            # §5.6, docs/开发经验/求解器适配/回合开始能力钩子时序-AfterEnergyReset缺位-补丁开槽-离线时序验证.md,
+                            # docs/开发经验/求解器适配/Harmony后缀不能沿用牌堆下标-结果牌堆改写-前缀记uid-后缀按uid定位.md)
 
 tools/upload_workshop.ps1      # Workshop release: publish -> validate content/ -> ModUploader upload
                                # (main mod, then the Selee.SolverCompat package)
@@ -66,7 +67,8 @@ tools/check_encoding.py        # UTF-8 / .ps1 BOM / CRLF check (`python tools/ch
                                # PS 5.1 reads BOM-less .ps1 as ANSI, so Chinese scripts need a BOM
 
 docs/
-  开发经验.md            # Hard-won implementation notes (read before implementing unknown effects)
+  开发经验/              # Hard-won implementation notes, indexed by purpose subdirectory + keyword filename
+                         # (read 开发经验/README.md first; check relevant subdirectory before implementing unknown effects)
   求解器适配记录.md      # CombatSolver adaptation: architecture, patch list, recipes, root causes
   测试报告/              # Automated in-game test reports
 ```
@@ -111,4 +113,4 @@ Optional adaptation layer for the CombatSolver mod, shipped as its **own** Works
 - Game localization: `%USERPROFILE%\Documents\sts_mods\sts2_src\localization\zhs\` — find vanilla entity names by description
 - BaseLib source: `%USERPROFILE%\Documents\sts_mods\sts2_lib\BaseLib-StS2\` — mod API implementations
 - CombatSolver source (read-only): `%USERPROFILE%\Documents\sts_mods\CombatSolver\src\` — key dirs `HotKernel/` (import, sim, rules) and `Runtime/`; solver logs `%APPDATA%\SlayTheSpire2\logs\CombatSolver\`
-- When implementing unknown effects: check `docs/开发经验.md` first, then vanilla code
+- When implementing unknown effects: check `docs/开发经验/` first (enter the matching purpose subdirectory and scan keyword filenames; `docs/开发经验/README.md` explains the layout), then vanilla code

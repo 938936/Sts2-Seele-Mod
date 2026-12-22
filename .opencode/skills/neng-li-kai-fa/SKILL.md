@@ -206,7 +206,7 @@ python .opencode/scripts/read_design_doc.py 能力 {能力名称}
 
 ### 步骤
 
-1. **查阅开发经验**：打开 `docs/开发经验.md`，搜索是否有与目标效果相关的经验记录
+1. **查阅开发经验**：先看 `docs/开发经验/能力开发/`、`docs/开发经验/卡牌开发/`、`docs/开发经验/本地化/` 的文件名关键词（目录结构即索引，说明见 `docs/开发经验/README.md`），必要时在 `docs/开发经验/` 下全文搜索，确认是否有与目标效果相关的经验记录
 
 2. **查找原版能力描述**：打开 `%USERPROFILE%\Documents\sts_mods\sts2_src\localization\zhs\powers.json`，搜索与目标效果相关的描述，并找到对应的原版能力名称
 

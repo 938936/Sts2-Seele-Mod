@@ -1,7 +1,7 @@
 """Build the "化虚为实" laser + orb-explosion textures.
 
 Inputs (not committed):
-  * a Meowa/game-assets generated orb on a pure black background (see docs/开发经验.md #35)
+  * a Meowa/game-assets generated orb on a pure black background (see docs/开发经验/美术特效音效/飞行激光与球形爆炸演出-Region裁剪光束-加色球体-战斗计时Instant坑-CombatInstantModePatch.md)
 
 Outputs (in Selee/images/scenes/vfx/):
   * hua_xu_wei_shi_beam.png        horizontal soft-edged white laser strip

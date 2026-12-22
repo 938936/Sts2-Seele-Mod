@@ -129,11 +129,11 @@ public class _TemplateRelic() : SeleeRelic
 
 ## 4. 实现遗物效果
 
-实现遗物效果时，若遇到实现方法未知的需求，应先查阅 `docs/开发经验.md` 寻找是否有相关经验记录，没有相关经验再去查阅游戏本体代码或 [BaseLib开发文档](https://alchyr.github.io/BaseLib-Wiki/docs/models/custom-relic.html) 以找到实现方法。
+实现遗物效果时，若遇到实现方法未知的需求，应先查阅 `docs/开发经验/` 目录（优先看 `能力开发/`、`求解器适配/` 子目录，按文件名关键词检索）寻找是否有相关经验记录，没有相关经验再去查阅游戏本体代码或 [BaseLib开发文档](https://alchyr.github.io/BaseLib-Wiki/docs/models/custom-relic.html) 以找到实现方法。
 
 ### 步骤
 
-1. **查阅开发经验**：打开 `docs/开发经验.md`，搜索是否有与目标效果相关的经验记录
+1. **查阅开发经验**：先浏览 `docs/开发经验/` 各用途子目录的文件名关键词（说明见 `docs/开发经验/README.md`），必要时全文搜索，确认是否有与目标效果相关的经验记录
 
 2. **查找原版遗物描述**：打开 `%USERPROFILE%\Documents\sts_mods\sts2_src\localization\zhs\relics.json`，搜索与目标效果相关的描述，并找到对应的原版遗物名称
 

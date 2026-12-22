@@ -70,7 +70,8 @@ description: 把希儿 mod（Selee）发布到 Steam 创意工坊的完整流程
 
 ### 工坊配置要点
 
-`..\upload\SeeleMod\workshop.json`：
+本体配置文件：`..\upload\SeeleMod\workshop.json`
+兼容包配置文件：`..\upload\SeeleSolverCompat\workshop.json`
 
 | 字段 | 说明 |
 |------|------|
@@ -93,7 +94,7 @@ description: 把希儿 mod（Selee）发布到 Steam 创意工坊的完整流程
 - 新增功能：`v1.x.0` +1。
 - 同步修改：`Selee.json` 的 `"version"`、`更新日志\更新日志.md` 顶部新一节。
 
-### 2. 编写 changeNote 与更新日志
+### 2. 编写 changeNote
 
 先确认本次改动范围：
 
@@ -111,7 +112,9 @@ git log --oneline -10
 - 只需要简要说明更新的功能和修复的问题，不需要说明细节和实现方法。
 - 用 `新增：` / `修复：` / `调整：` / `适配：` 开头；存读档、旧存档兼容等迁移问题单独一条。
 - 纯文本即可（Steam 不渲染 Markdown），`\n` 分行，每条一行。
+- 本体的更新内容包含全部更新内容，兼容包的更新内容仅填写与求解器有关的内容。
 - 不确定哪些改动对玩家可见时，先向用户确认摘要。
+- 将说明写入工坊配置的json，包括本体和兼容包。
 
 示例：
 
@@ -238,6 +241,6 @@ powershell -ExecutionPolicy Bypass -File tools\upload_workshop.ps1 -NoUpload
 ## 相关文档
 
 - [项目协作约定](../../../AGENTS.md)
-- [开发经验](../../../docs/开发经验.md)
+- [开发经验目录](../../../docs/开发经验/README.md)
 - [用户说明](../../../README.md)
 - [更新日志](../../../更新日志/更新日志.md)

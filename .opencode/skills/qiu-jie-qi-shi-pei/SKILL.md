@@ -60,7 +60,7 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 3. **运行期自检**：`CompatEntry.VerifySeams()` 用 `type.GetMethods(All).Any(m => m.Name == ...)` 做名称存在性检查（**不要用 `AccessTools.Method(type, name)`**，多重重载抛 `AmbiguousMatchException`），任一缺失 → 记录缺失清单并静默禁用。
 4. **安装补丁**：独立 Harmony 实例 `"{ModId}.SolverCompat"`；`Apply()` 逐项 patch，异常捕获后整层禁用并记日志。
 5. **内容注册**：卡牌/能力/遗物配方注册（见 3.2）。
-6. **保持"未安装/未启用 = 零影响"**（本项目踩过的完整坑见 `docs/求解器适配记录.md` §4.10 / `docs/开发经验.md` 27）：
+6. **保持"未安装/未启用 = 零影响"**（本项目踩过的完整坑见 `docs/求解器适配记录.md` §4.10 / `docs/开发经验/求解器适配/可选依赖模组未安装未启用必须零影响-Selee.SolverCompat-静态字段扫描-GetTypes.md`）：
    - **希儿本体**（`Selee.json`）**不要**把求解器写进 `dependencies`——StS2 的依赖是硬校验，未安装或游戏内禁用都会让本体直接 `Failed`。兼容包作为独立 mod 才写依赖。
    - **主程序集里不得出现任何求解器类型**：delegate 签名、字段（含编译器为 lambda 生成的静态缓存）、基类/接口、静态字段都不行。BaseLib `PostModInitPatch.LatePostInit` 会遍历每个 mod 类型的**所有静态字段**取 `FieldType`（没有 try/catch），mod 加载器会 `GetTypes()`；任何一个求解器类型都会让无求解器玩家**游戏启动失败**。
    - **不要运行时加载 DLL**：2026-12 工坊规范规则 3 禁止 `Assembly.LoadFrom`/`LoadFromAssemblyPath`/`LoadResourcePack`（扫描器直接拒绝）；也不要改成 `extra_dlls`——那样程序集会被放进 `mod.assemblies`，同样触发上面的静态字段扫描（实测 29 个字段解析失败）。
@@ -320,20 +320,20 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 | --- | --- | --- |
 | 「求解器暂未适配此内容性 Mod：X」 | `VanillaRootGate` 硬拒绝 | 补丁 1（Selee 感知门禁） |
 | `ArgumentOutOfRangeException: Unsupported CardKeyword value` | 自定义 [CustomEnum] 关键词越界 | 补丁 9（ToMask → None） |
-| 路线全是"直接结束"/「未找到生还路线」，日志一切正常 | 卡牌 Entry 前缀不匹配（BaseLib `PrefixIdPatch` 加 `SELEE-`）→ 配方全部未命中 | 用 `SeleeSim.EntryOf` 统一注册/查找（经验 24） |
+| 路线全是"直接结束"/「未找到生还路线」，日志一切正常 | 卡牌 Entry 前缀不匹配（BaseLib `PrefixIdPatch` 加 `SELEE-`）→ 配方全部未命中 | 用 `SeleeSim.EntryOf` 统一注册/查找（`docs/开发经验/工程与排错/BaseLib自定义模型Entry增加根命名空间前缀-PrefixIdPatch-EntryOf.md`） |
 | 正常出牌但效果缺失 | 配方未注册/Effect 为空、能力未预注册 def | 检查注册表与 `PreRegisterReferencedPowers`（根修复日志） |
 | `DEPLOY_REPLAN reason=card_missing`「找不到计划中的手牌状态」 | 计划/实机卡牌状态键不一致：自定义关键词 token、升级后关键词变化（落英+ 保留） | 补丁 9（关键词 token 过滤）/ 补丁 11（UpgradeCard 同步） |
-| 「预测状态与实机不一致」暂停 + `STATE_DIFF` 缺能力/HP 偏差 | 能力钩子缺主体校验或结算错误（典型：AfterDamageReceived 缺 TargetSlot） | 补丁/配方修正（经验 25） |
-| 模拟**多**一个 `SELEE-YU_HE_POWER`（实机没有），`P` 字段后续条目整体位移若干条 | 配方漏了实机钩子的"堆空早退"：仁术 `drawPile.Cards.Count == 0 → return`；STS2 洗牌发生在回合开始抽牌里，抽牌堆抽空、弃牌堆未洗的那一回合仁术整段空过 | 配方加 `if (s.DrawCount == 0) return;`（适配记录 §4.14 / 经验 36） |
-| `P` 字段里某个希儿能力**条数不同**（如 `expected` 一条 `七拳碎海=6`、`actual` 两条 `1`+`5`，后续条目整体位移） | `Instanced` 能力的自我扣层走了 `FindPowerIndex`（永远扣第一条）：引擎每个实例派发一次钩子，两条 `{2,6}` 被扣成 `{6}`，总层数相同但实例结构不同 | 用钩子给的 `powerIdx` 调 `SeleeSim.DecrementPowerAt`；若扣层前先改过能力数组（如灵羽沐心先加星环能级），先记 `PowerOccurrenceAt` 再用 `DecrementPowerOccurrence` 重定位（适配记录 §4.20 / 经验 42 / 离线 TC13） |
+| 「预测状态与实机不一致」暂停 + `STATE_DIFF` 缺能力/HP 偏差 | 能力钩子缺主体校验或结算错误（典型：AfterDamageReceived 缺 TargetSlot） | 补丁/配方修正（`docs/开发经验/求解器适配/AfterDamageReceived能力必须校验TargetSlot等于OwnerSlot-受伤触发.md`） |
+| 模拟**多**一个 `SELEE-YU_HE_POWER`（实机没有），`P` 字段后续条目整体位移若干条 | 配方漏了实机钩子的"堆空早退"：仁术 `drawPile.Cards.Count == 0 → return`；STS2 洗牌发生在回合开始抽牌里，抽牌堆抽空、弃牌堆未洗的那一回合仁术整段空过 | 配方加 `if (s.DrawCount == 0) return;`（适配记录 §4.14 / `docs/开发经验/求解器适配/配方复刻实机钩子早退守卫-空抽牌堆不给愈合-RenShuPower.md`） |
+| `P` 字段里某个希儿能力**条数不同**（如 `expected` 一条 `七拳碎海=6`、`actual` 两条 `1`+`5`，后续条目整体位移） | `Instanced` 能力的自我扣层走了 `FindPowerIndex`（永远扣第一条）：引擎每个实例派发一次钩子，两条 `{2,6}` 被扣成 `{6}`，总层数相同但实例结构不同 | 用钩子给的 `powerIdx` 调 `SeleeSim.DecrementPowerAt`；若扣层前先改过能力数组（如灵羽沐心先加星环能级），先记 `PowerOccurrenceAt` 再用 `DecrementPowerOccurrence` 重定位（适配记录 §4.20 / `docs/开发经验/求解器适配/实例化能力Instanced自我扣层不能走FindPowerIndex-七拳碎海-灵羽沐心-occurrence.md` / 离线 TC13） |
 | 每回合都重搜 + 重算战损上升暂停 | 能力运行时变量进入 def 变量表 → 指纹每回合必不同 | 补丁 10（IsSemanticVar 排除 + `SeleePowerRuntimeVar`/Aux 桥接） |
-| `STATE_DIFF` 只有 `E*.hp`（其余 hp/牌堆/能力表全一致），差值只有几点 | 某个伤害来源建模错了：卡牌漏配方（模拟 0 伤害）或**实机钩子因接口签名不对而静默失效、配方仍按卡面建模**（C# 默认接口实现陷阱）；两个反向错误可能相抵成小差值 | 数"卡牌类数量 vs 配方数量"找漏配；逐项对账该回合每个伤害来源；`ISeleeHook` 实现类用离线 TC8 校验签名（适配记录 §4.15 / 经验 38） |
+| `STATE_DIFF` 只有 `E*.hp`（其余 hp/牌堆/能力表全一致），差值只有几点 | 某个伤害来源建模错了：卡牌漏配方（模拟 0 伤害）或**实机钩子因接口签名不对而静默失效、配方仍按卡面建模**（C# 默认接口实现陷阱）；两个反向错误可能相抵成小差值 | 数"卡牌类数量 vs 配方数量"找漏配；逐项对账该回合每个伤害来源；`ISeleeHook` 实现类用离线 TC8 校验签名（适配记录 §4.15 / `docs/开发经验/求解器适配/默认接口实现+可选参数吞掉重载-共鸣类能力失效-GetInterfaceMap.md`） |
 | 部署时找不到普通手牌（非状态键） | 升级改变关键词/费用未同步到 hot 卡 | 补丁 11；核对费用/关键词的 OnUpgrade |
 | `TURN_SETUP_STATE_MISMATCH` / `STATE_DIFF` 里某张牌**只有 `costsX` 槽不同**（实机 `True:0`、模拟 `False:0`），且该牌是**本场被生成出来的**希儿 X 费卡（微光萌新/绽放/盛开不凋零，常见来源：远古遗物「选择悖论」/药水/变形） | `HotCombatEngine.GetInitialCardFlags` 只按原版 `HotCustomCardId` 表判定 `CostsX`，mod 卡是 `None`；实机导入的牌有它（`HotRootBuilder` 自己写位），模拟内生成的牌丢位 → 比对失败重算，且计划把它当 0 费白板（X=0） | 补丁 14（`GetInitialCardFlags` 后缀按 Entry 回填 `CostsX`/`HasStarCostX`；表在 `BuildFromLive` 后缀主线程预计算，新增 X 费卡要把类型加进 `SeleeSim.EnergyXCostCardTypes`）（适配记录 §4.18 / 离线 TC11） |
 | 求解器**就是不打某张牌**，但没有任何 `STATE_DIFF`/`SEARCH_REUSE_MISS`/部署漂移（模拟一致、只是估值不对） | 该卡的某段收益没有注入缝：引擎不派发对应钩子（`AfterCombatEnd` 只对遗物派发），或原版等价物走的是每根静态的 profile（遗物 `PostCombatRelicHealProfile`） | 对着卡面逐项列"收益/代价"确认求解器是否知道；按需新增派发补丁（如补丁 13 在 `CheckWinCondition` 派发战后回血），并用离线用例证明"没打出该牌的分支不加成"（适配记录 §4.17 / TC10） |
 | 适配层未生效（无 `[Selee/SolverCompat] 安装成功`） | 求解器未加载/`VerifySeams` 版本不匹配 | 查 godot.log 缺失接口清单，更新补丁目标或升级兼容层 |
 | `stage=rootRepair exception=` | 根修复抛错（def 表结构变化） | 对照 HotPowerDef/HotCardDef 字段与字典类型，修 `HotRulesRepair` |
-| 未装求解器时兼容包报 `MISSING_DEPENDENCY`（预期，本体不受影响）；若**本体**出现 `ReflectionTypeLoadException: Could not load ... CombatSolver` 或启动时 `Encountered error on game startup!`（栈里有 `BaseLib.Patches.PostModInitPatch.CheckSpecialSpireField`） | 主程序集里混入了求解器类型（delegate 签名 ref struct / 字段/静态字段），mod 加载器的 `GetTypes()` 和 BaseLib 的静态字段扫描会立即解析 | 把全部求解器代码拆进独立兼容包 `Selee.SolverCompat`，主 DLL 零引用且不加载它（§4.10 / 经验 27） |
+| 未装求解器时兼容包报 `MISSING_DEPENDENCY`（预期，本体不受影响）；若**本体**出现 `ReflectionTypeLoadException: Could not load ... CombatSolver` 或启动时 `Encountered error on game startup!`（栈里有 `BaseLib.Patches.PostModInitPatch.CheckSpecialSpireField`） | 主程序集里混入了求解器类型（delegate 签名 ref struct / 字段/静态字段），mod 加载器的 `GetTypes()` 和 BaseLib 的静态字段扫描会立即解析 | 把全部求解器代码拆进独立兼容包 `Selee.SolverCompat`，主 DLL 零引用且不加载它（§4.10 / `docs/开发经验/求解器适配/可选依赖模组未安装未启用必须零影响-Selee.SolverCompat-静态字段扫描-GetTypes.md`） |
 
 ### 5.6 实机验证手段
 
@@ -347,7 +347,7 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 
 记录分三处，各司其职（避免重复）：
 
-1. **通用编码模式 → `docs/开发经验.md` 新增章节**：按 `kai-fa-jing-yan-ji-lu` skill 的流程（用户需求/实现方案/方案来源 三段式 + 封面目录条目）。已有条目：23（适配框架）、24（BaseLib Entry 前缀）、25（AfterDamageReceived 主体校验）、27（可选依赖模组零影响）。发现新的通用模式（新原语用法、新陷阱）时新增章节并更新目录编号。
+1. **通用编码模式 → `docs/开发经验/` 新增独立文档**：按 `kai-fa-jing-yan-ji-lu` skill 的流程（用户需求/实现方案/方案来源 三段式，按用途放入子目录、文件名带检索关键词，如 `求解器适配/`、`工程与排错/`）。目录结构即索引，不维护目录编号/链接列表。已有条目直接在该子目录按关键词检索（适配框架、BaseLib Entry 前缀、AfterDamageReceived 主体校验、可选依赖模组零影响、离线时序验证、牌堆/能力下标与 HookMask 派发等）。发现新的通用模式（新原语用法、新陷阱）时新增独立文档，必要时更新 `docs/开发经验/README.md` 的目录结构说明。
 2. **求解器专属内容建模 → `docs/求解器适配记录.md`**：
    - 完善/新增卡牌建模 → 更新 §6.1「完善建模的卡牌」表格（参照原版卡 / 建模方式 / 验证方式）；
    - 架构、补丁清单、根因分析、维护注意事项 → 更新对应章节（§2/§3/§4/§7）；
@@ -361,7 +361,7 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 | 资料 | 路径 |
 | --- | --- |
 | 适配开发记录（架构/补丁/根因/维护） | `docs/求解器适配记录.md` |
-| 开发经验（23-25 条） | `docs/开发经验.md` |
+| 开发经验（按用途分子目录：`求解器适配/`、`工程与排错/` 等） | `docs/开发经验/`（说明见 `docs/开发经验/README.md`） |
 | 自动化测试报告 | `docs/测试报告/战斗路线求解器适配测试_*.md` |
 | 适配层代码（独立 mod `Selee.SolverCompat`） | `SolverCompat/` |
 | 求解器源码（只读参考） | `%USERPROFILE%\Documents\sts_mods\CombatSolver\`（重点 `src/HotKernel/`、`src/Runtime/`） |

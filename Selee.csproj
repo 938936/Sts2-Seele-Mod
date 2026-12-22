@@ -186,7 +186,7 @@
       <Content Include=".opencode\skills\yi-wu-kai-fa\SKILL.md" />
       <Content Include=".opencode\skills\workshop-upload\SKILL.md" />
       <Content Include="AGENTS.md" />
-      <Content Include="docs\开发经验.md" />
+      <Content Include="docs\开发经验\**\*.md" />
       <Content Include="docs\设计文档.xlsx" />
       <Content Include="prompts.md" />
       <Content Include="README.md" />

@@ -148,7 +148,7 @@ python meowa.py audio sfx-generate `
 | SFX 播放封装 | `SeleeCode/Audio/SeleeAudio.cs` |
 | 施法动画补丁 | `SeleeCode/Patch/SeleeCardCastAnimationPatch.cs` |
 | 角色视觉配置 | `SeleeCode/Character/Selee.cs` |
-| 开发经验 | `docs/开发经验.md`（#28 动画、#29 特效音效） |
+| 开发经验 | `docs/开发经验/美术特效音效/`（按文件名关键词检索，含角色动画、特效音效、演出导演等） |
 | 测试报告 | `docs/测试报告/` |
 
 ## 5. 美术素材：角色立绘与战斗姿势
@@ -434,7 +434,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 时序：`BeforeDamage(async () => { screen.Break(state); await Cmd.Wait(0.25f); })`，再结算伤害；`finally` 里 `FadeOut()`。
 - 音效：`Selee/audio/ru_zhao_lu_chen_xi.mp3`（用户提供）、`ru_zhao_lu_glass_break.mp3`（Meowa `audio sfx-generate`，2s）。
 - 测试注意：抓帧时窗口失焦会 `MuteInBackground`（限 30FPS + 静音），短时淡出别用这种帧判定；看水晶形状可临时把 `SpreadSeconds/HoldSeconds` 调大（1.6s/1.2s）发布 debug 包，看完立刻改回 0.25s/0.08s 再发布。
-- 详细记录：`docs/开发经验.md` #32；测试报告 `docs/测试报告/如朝露消散于晨曦特效音效测试_2026-12-10-18-48-13.md`。
+- 详细记录：`docs/开发经验/美术特效音效/卡牌演出式全屏动画-只压暗BgContainer-等音效播完-水晶碎片-Polygon2D-Line2D.md`；测试报告 `docs/测试报告/如朝露消散于晨曦特效音效测试_2026-12-10-18-48-13.md`。
 - 预算：Meowa 实际 9/50 积分（水晶音效 4 + 早期蝴蝶剪影 5，剪影方案最终弃用）；Updream 未使用。
 
 ## 16. 本次案例：如晚星，谧引归途
@@ -451,7 +451,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 时序：`OnPlay` 里 `RuWanXinMiYinGuiTuFx.Play()` → `await Cmd.Wait(0.2f)` → `PowerCmd.Apply<XingHuanBaoFaPower>`；VFX/音效只在 `LocalContext.IsMe(base.Owner)` 时播（卡牌 `Owner` 本身是 `Player`）。
 - 音效：`Selee/audio/ru_wan_xin_mi_yin_gui_tu.wav`（用户提供，`compress/mode=0` 走 PCM 保真）。
 - 测试注意：`win_control.py` 一帧 0.65–0.87s，1.5s 演出可能抓不到；**临时把 Open/Hold/Fade 放大到 0.9/2.4/1.2 发布一版**看清开合，再改回 0.4/0.6/0.5。判帧用区域亮度均值。CombatSolver 面板是半透明遮罩，会把左半光环压暗成灰棕色，别当成特效 bug。
-- 详细记录：`docs/开发经验.md` #33。
+- 详细记录：`docs/开发经验/美术特效音效/屏幕中央展开光翼特效-AI单图+程序化分层-BackCombatVfxContainer-延迟施加能力-Cmd.Wait.md`。
 - 预算：Updream 实际 25/100 积分；Meowa 未使用（辉光用 PIL 本地派生）。
 
 ## 17. 本次案例：化虚为实
@@ -467,7 +467,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - **计时**：演出就用 `Cmd.Wait`。Instant 模式（含 CombatSolver 的 Instant 部署）下 `Cmd.Wait` 会返回 0ms、动画被跳过，这是**预期行为**；不要用 `GetTree().CreateTimer` 绕过它。
 - 打断：挂 `CombatVfxContainer`，`finally` 里 `Abort()`，节点 20s 自毁兜底；实测飞行中 `kill all` 无残留。
 - 测试：抓帧脚本改成屏幕 `BitBlt` + JPEG（约 30–60FPS），比 `win_control.py screenshot`（~0.9s/帧）快得多；窗口需用 `AttachThreadInput + SetForegroundWindow` 强制前台，否则抓到的是浏览器。
-- 详细记录：`docs/开发经验.md` #37；测试报告 `docs/测试报告/化虚为实特效音效测试_2026-12-11-17-48-45.md`。
+- 详细记录：`docs/开发经验/美术特效音效/飞行激光与球形爆炸演出-Region裁剪光束-加色球体-战斗计时Instant坑-CombatInstantModePatch.md`；测试报告 `docs/测试报告/化虚为实特效音效测试_2026-12-11-17-48-45.md`。
 - 预算：Meowa 实际 5/25 积分；Updream 未使用。
 
 ## 18. 本次案例：溯回海语的摇篮
@@ -483,7 +483,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 时序：`await presentation.WaitFallAsync()`（`Cmd.Wait(2.8)`）→ `DamageCmd...BeforeDamage(() => { presentation.Impact(); ... })`，伤害与爆炸同帧；`.WithAttackerAnim(null,0f)` + `.WithHitFx()` 去默认挥砍与火花。
 - 打断：`finally { presentation?.Abort(); }` 硬复位（先 `IsInstanceValid` 保护），节点挂 `CombatVfxContainer`，20s 自毁兜底。
 - 测试：CombatSolver `deploymentFastMode=Instant` 会让 `Cmd.Wait` 0ms 返回、整段演出被跳过 —— 必须改成「跟随游戏」才看得到；抓帧用 PIL `ImageGrab` + `AttachThreadInput` 强制前台（约 20 FPS）；`kill all` / `save_and_quit` 会排在出牌之后，无法用来打断演出。
-- 详细记录：`docs/开发经验.md` #43；测试报告 `docs/测试报告/溯回海语的摇篮特效音效测试_2026-12-14-22-30-04.md`。
+- 详细记录：`docs/开发经验/美术特效音效/单颗泪滴下落与横向水爆演出-只压暗背景只隐藏角色模型-伤害落在爆炸帧-导演复用Restart.md`；测试报告 `docs/测试报告/溯回海语的摇篮特效音效测试_2026-12-14-22-30-04.md`。
 - 预算：Meowa 实际 10/30 积分（泪滴 5 + 冲击波 5，音效走免费离线库）；Updream 未使用。
 
 ---
@@ -500,7 +500,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 时序：`WaitDropAsync()` → `Impact()` + `CreatureCmd.Damage`（同帧）→ `WaitBloomAsync()` → `PowerCmd.Apply` ×2；`finally { presentation?.Abort(); }`（未命中才截断音效）。
 - 踩过的坑：① **前层花瓣盖住血条**（血条就在脚底下方 16–27 单位）→ 花瓣基点抬到脚底上方 6 单位；② 花瓣按 `Hitbox.Size.Y` 算会偏大（Bounds 352 > 可见模型约 262）；③ 三次方 ease-out 让花「提前开完」→ 改二次 ease-out 并拉长展开区间；④ 缩到 1/3 又旋转的花瓣要开 mipmaps（改 `.import` 的 `mipmaps/generate` 后重新 import）。
 - 测试：`sts2-agent` 的 HTTP `/action` 只认 `card_index`（不认 `card_cid`）；`win_control.py click` 没有 `--client`；求解器面板要收起才能看清花。
-- 详细记录：`docs/开发经验.md` #44；测试报告 `docs/测试报告/凋零只为盛开特效音效测试_2026-12-15-11-40-53.md`。
+- 详细记录：`docs/开发经验/美术特效音效/血滴命中与白花包裹角色演出-导演自计时-花瓣去黑边反预乘-花瓣基点避开血条-mipmaps.md`；测试报告 `docs/测试报告/凋零只为盛开特效音效测试_2026-12-15-11-40-53.md`。
 - 预算：Updream 实际 40/200 积分（两次带参考图的请求 `INTERNAL_ERROR` 失败、不计费）；Meowa 未使用。
 
 ---
@@ -517,10 +517,10 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 - 结构：`KuaGuoHeiYeSlashVfx`（镰刀 + 刀光 + 一条 Tween 时间轴，`ImpactSeconds=0.42f`）、`KuaGuoHeiYeImpactVfx`（命中爆闪 + `Line2D` 火花）、`KuaGuoHeiYeDeChenXiPresentation`（导演：挂 `CombatVfxContainer`、挥砍音效、`WaitSwingAsync`/`Impact`/`WaitDissolveAsync`/`Abort`、20s 自毁兜底）。
 - 时序：`OnPlay` 建导演（仅 `LocalContext.IsMe(Owner)`）→ `await WaitSwingAsync()`（`Cmd.Wait(0.42f)`）→ `DamageCmd.Attack(...).WithHitFx().BeforeDamage(() => presentation?.Impact())`：命中帧爆闪 + 砸击音效 + 伤害同帧；随后 `await WaitDissolveAsync()`；`finally { presentation?.Abort(); }`（未命中才截断挥砍音效并 `Dissolve()`）。`WithHitFx()` 无参即去掉原版命中火花，保留默认攻击动作。
 - 测试：`sts2-agent` 的 HTTP `/action` 出牌必须用 `card_index`（不是 `card_cid`）。抓帧：`ImageGrab` 只有 ~5 FPS，BitBlt/StretchBlt 对 Godot 交换链窗口返回全黑；**改用 `PrintWindow(hwnd, hdc, 2)`（PW_RENDERFULLCONTENT）** 约 14–18 FPS，足够看清 0.7s 的演出。把出牌动作直接写进抓帧脚本（线程录制 + 主线程定时 POST `/action`），避免工具往返延迟错过特效。
-- 详细记录：`docs/开发经验.md` #45；测试报告 `docs/测试报告/跨过黑夜的晨曦特效音效测试_2026-12-16-16-28-44.md`。
+- 详细记录：`docs/开发经验/美术特效音效/镰刀虚影与半圆月牙刀光-握柄解算末帧落点-Sprite2D中心偏移-刀光Line2D环带.md`；测试报告 `docs/测试报告/跨过黑夜的晨曦特效音效测试_2026-12-16-16-28-44.md`。
 - 预算：Updream 实际 20/200 积分；Meowa 实际 13/30 积分（5 + 4 + 4）。
 
-**修订（同日，按反馈重做，详见 `docs/开发经验.md` #45 修订段）：** ① `Sprite2D` 以中心为原点，锚点像素落在节点原点的偏移是 `(centerPx - anchorPx) * scale`，不是 `-anchorPx * scale`（旧版旋转中心偏掉导致劈到目标右边、朝向反）；② 刀光改为以枢轴为圆心的 4 层加色 `Line2D` 半圆环带（外晕/柔光/亮体/白芯），`_Process` 每帧按摆角重建 `θ_start → θ` 点列、宽度曲线尾细、渐变尾透明，弧头 = 刀刃切点；③ 不再使用 `kua_guo_hei_ye_arc*.png`（已删除）。复测报告 `docs/测试报告/跨过黑夜的晨曦特效修复测试_2026-12-16-17-18-57.md`。
+**修订（同日，按反馈重做，详见 `docs/开发经验/美术特效音效/镰刀虚影与半圆月牙刀光-握柄解算末帧落点-Sprite2D中心偏移-刀光Line2D环带.md` 修订段）：** ① `Sprite2D` 以中心为原点，锚点像素落在节点原点的偏移是 `(centerPx - anchorPx) * scale`，不是 `-anchorPx * scale`（旧版旋转中心偏掉导致劈到目标右边、朝向反）；② 刀光改为以枢轴为圆心的 4 层加色 `Line2D` 半圆环带（外晕/柔光/亮体/白芯），`_Process` 每帧按摆角重建 `θ_start → θ` 点列、宽度曲线尾细、渐变尾透明，弧头 = 刀刃切点；③ 不再使用 `kua_guo_hei_ye_arc*.png`（已删除）。复测报告 `docs/测试报告/跨过黑夜的晨曦特效修复测试_2026-12-16-17-18-57.md`。
 
 **再修订（第二轮反馈）：** ① 镰刀贴图反了（刃尖向后勾）→ `Sprite2D.FlipH = true` 水平镜像，锚点 U 同步改成 `1-U`；② 圆弧半径 +60%：`SizeScale = 1.6f`，`_radius = clamp(0.93·目标高度, 230, 330) * 1.6`。报告：`docs/测试报告/跨过黑夜的晨曦特效调整测试_2026-12-16-17-34-14.md`。
 
