@@ -67,6 +67,18 @@ public class Selee : PlaceholderCharacterModel
     public override string CustomCharacterSelectBg => "scenes/char_select_bg_selee.tscn".ImagePath();
     public override string CustomVisualPath => "scenes/selee_creature_anim.tscn".ImagePath();
 
+    // Rest site (sitting by the campfire) and merchant room (standing shop pose) visuals.
+    // Both are Godot AnimationPlayer scenes auto-converted by BaseLib (NRestSiteCharacter /
+    // NMerchantCharacter) instead of the placeholder Necrobinder Spine scenes.
+    public override string CustomRestSiteAnimPath => "scenes/rest_site/selee_rest_site.tscn".ImagePath();
+    public override string CustomMerchantAnimPath => "scenes/merchant/selee_merchant.tscn".ImagePath();
+
+    // Multiplayer treasure-room hands (pointing + rock-paper-scissors).
+    public override string CustomArmPointingTexturePath => "multiplayer_hand_selee_point.png".CharacterUiPath();
+    public override string CustomArmRockTexturePath => "multiplayer_hand_selee_rock.png".CharacterUiPath();
+    public override string CustomArmPaperTexturePath => "multiplayer_hand_selee_paper.png".CharacterUiPath();
+    public override string CustomArmScissorsTexturePath => "multiplayer_hand_selee_scissors.png".CharacterUiPath();
+
     // Battle visual is a Godot AnimationPlayer scene (idle / attack / cast / hurt / die),
     // driven by BaseLib's CustomAnimation patch. These timings line up the damage/cast
     // resolution with the visual impact frame of the clips.

@@ -2,7 +2,9 @@ using BaseLib.Extensions;
 using Selee.SeleeCode.Extensions;
 using Selee.SeleeCode.Patch;
 using Selee.SeleeCode.Powers;
+using Selee.SeleeCode.Vfx;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.Entities.Creatures;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
@@ -31,6 +33,12 @@ public class ChunFengHuaYu() : SeleeCard(1, CardType.Skill, CardRarity.Uncommon,
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        // Presentation: the spring breeze and rain play for 1.6s; the blessing frame at 0.55s
+        // (chime, halo, ripples, sprouts) lands together with the Block and Ring Energy.
+        var presentation = LocalContext.IsMe(base.Owner)
+            ? ChunFengHuaYuPresentation.Create(base.Owner.Creature)
+            : null;
+
         decimal nengJi = DynamicVars["XingHuanNengJi"].BaseValue;
 
         var dieJiaPower = base.Owner.Creature.GetPower<LiangZiDieJiaPower>();
@@ -39,12 +47,34 @@ public class ChunFengHuaYu() : SeleeCard(1, CardType.Skill, CardRarity.Uncommon,
             nengJi += DynamicVars["DieJiaXingHuanNengJi"].BaseValue;
         }
 
-        await CreatureCmd.GainBlock(base.Owner.Creature, DynamicVars.CalculatedBlock.Calculate(cardPlay.Target), ValueProp.Move, cardPlay);
-        await PowerCmd.Apply<XingHuanNengJiPower>(choiceContext, base.Owner.Creature, nengJi, base.Owner.Creature, this);
-
-        if (dieJiaPower != null)
+        try
         {
-            await SeleeHook.AfterDieJiaTrigger(Owner, this, choiceContext);
+            if (presentation != null)
+            {
+                await presentation.WaitBreezeAsync();
+            }
+
+            // Blessing frame: the chime and the halo/ripple/sprout burst start in the same frame
+            // the card gains its Block and Ring Energy.
+            presentation?.Impact();
+
+            await CreatureCmd.GainBlock(base.Owner.Creature, DynamicVars.CalculatedBlock.Calculate(cardPlay.Target), ValueProp.Move, cardPlay);
+            await PowerCmd.Apply<XingHuanNengJiPower>(choiceContext, base.Owner.Creature, nengJi, base.Owner.Creature, this);
+
+            if (dieJiaPower != null)
+            {
+                await SeleeHook.AfterDieJiaTrigger(Owner, this, choiceContext);
+            }
+
+            if (presentation != null)
+            {
+                await presentation.WaitFinishAsync();
+            }
+        }
+        finally
+        {
+            // Interrupted before the 1.6s run finished: drop the wind, rain and sound.
+            presentation?.Abort();
         }
     }
 

@@ -25,6 +25,9 @@ internal static class SeleeAudio
     private const string KuaGuoHeiYeSwingFile = "kua_guo_hei_ye_slash.mp3";
     private const string KuaGuoHeiYeImpactFile = "kua_guo_hei_ye_impact.mp3";
     private const string TianZhuiDeXingHuiFile = "tian_zhui_de_xing_hui.wav";
+    private const string ChunFengWindFile = "chun_feng_hua_yu_wind.mp3";
+    private const string ChunFengBlessFile = "chun_feng_hua_yu_bless.mp3";
+    private const string LiangZiHuaFile = "liang_zi_hua.wav";
 
     public static void PlaySweep()
     {
@@ -138,6 +141,35 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return;
         Audio.PlaySfx(TianZhuiDeXingHuiFile, volume: -1f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>
+    /// Spring breeze and soft rain of 「春风化雨」, played the moment the card starts. The returned
+    /// player lets the card cut the breeze if the play is interrupted before the blessing lands.
+    /// Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayChunFengWind()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(ChunFengWindFile, volume: -1.5f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>Crystal water-drop chime of 「春风化雨」, played as the Block and Ring Energy land.</summary>
+    public static void PlayChunFengBless()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(ChunFengBlessFile, volume: -1f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>
+    /// Rising quantize shimmer and crystalline shield lock of 「量子化」, played the moment the card
+    /// starts. The returned player lets the card cut it if the play is interrupted before the run
+    /// finishes. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayLiangZiHua()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(LiangZiHuaFile, volume: -1.5f, pitchVariation: 0.03f);
     }
 
     /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>

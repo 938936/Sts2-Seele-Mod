@@ -1,0 +1,182 @@
+[gd_scene load_steps=9 format=3]
+
+[ext_resource type="Texture2D" path="res://Selee/images/scenes/rest_site/selee_rest_site.png" id="1_body"]
+[ext_resource type="Texture2D" path="res://Selee/images/scenes/anim/fx/shadow.png" id="2_shadow"]
+[ext_resource type="Texture2D" path="res://Selee/images/scenes/anim/fx/glow.png" id="3_glow"]
+[ext_resource type="Texture2D" path="res://Selee/images/scenes/anim/fx/butterfly.png" id="4_butterfly"]
+
+[sub_resource type="Gradient" id="Gradient_ambient"]
+offsets = PackedFloat32Array(0, 0.2, 0.75, 1)
+colors = PackedColorArray(0.55, 0.92, 1, 0, 0.6, 0.95, 1, 0.95, 0.75, 0.75, 1, 0.8, 0.5, 0.6, 1, 0)
+
+[sub_resource type="CanvasItemMaterial" id="Mat_add"]
+blend_mode = 1
+
+[sub_resource type="Animation" id="Animation_0"]
+resource_name = "idle"
+length = 4.2
+loop_mode = 1
+tracks/0/type = "value"
+tracks/0/imported = false
+tracks/0/enabled = true
+tracks/0/path = NodePath("Pivot:scale")
+tracks/0/interp = 1
+tracks/0/loop_wrap = true
+tracks/0/keys = {
+"times": PackedFloat32Array(0, 2.1, 4.2),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [Vector2(1, 1), Vector2(0.998, 1.009), Vector2(1, 1)]
+}
+tracks/1/type = "value"
+tracks/1/imported = false
+tracks/1/enabled = true
+tracks/1/path = NodePath("Pivot:rotation")
+tracks/1/interp = 1
+tracks/1/loop_wrap = true
+tracks/1/keys = {
+"times": PackedFloat32Array(0, 2.1, 4.2),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [0, 0.004, 0]
+}
+tracks/2/type = "value"
+tracks/2/imported = false
+tracks/2/enabled = true
+tracks/2/path = NodePath("Glow:modulate")
+tracks/2/interp = 1
+tracks/2/loop_wrap = true
+tracks/2/keys = {
+"times": PackedFloat32Array(0, 2.1, 4.2),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [Color(1, 0.72, 0.4, 0.12), Color(1, 0.8, 0.48, 0.22), Color(1, 0.72, 0.4, 0.12)]
+}
+tracks/3/type = "value"
+tracks/3/imported = false
+tracks/3/enabled = true
+tracks/3/path = NodePath("Glow:scale")
+tracks/3/interp = 1
+tracks/3/loop_wrap = true
+tracks/3/keys = {
+"times": PackedFloat32Array(0, 2.1, 4.2),
+"transitions": PackedFloat32Array(1, 1, 1),
+"update": 1,
+"values": [Vector2(1, 0.86), Vector2(1.06, 0.92), Vector2(1, 0.86)]
+}
+tracks/4/type = "value"
+tracks/4/imported = false
+tracks/4/enabled = true
+tracks/4/path = NodePath("Fx/Ambient:emitting")
+tracks/4/interp = 1
+tracks/4/loop_wrap = true
+tracks/4/keys = {
+"times": PackedFloat32Array(0),
+"transitions": PackedFloat32Array(1),
+"update": 0,
+"values": [true]
+}
+
+[sub_resource type="AnimationLibrary" id="AnimationLibrary_main"]
+_data = {
+&"idle": SubResource("Animation_0")
+}
+
+[node name="SeleeRestSite" type="Node2D"]
+position = Vector2(-2, 42)
+scale = Vector2(0.760006, 0.760006)
+
+[node name="ControlRoot" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 0
+
+[node name="Visuals" type="Node2D" parent="ControlRoot"]
+
+[node name="Shadow" type="Sprite2D" parent="ControlRoot/Visuals"]
+modulate = Color(1, 1, 1, 0.5)
+position = Vector2(0, 255)
+scale = Vector2(0.62, 0.46)
+texture = ExtResource("2_shadow")
+
+[node name="Glow" type="Sprite2D" parent="ControlRoot/Visuals"]
+material = SubResource("Mat_add")
+modulate = Color(1, 0.72, 0.4, 0.12)
+position = Vector2(140, -220)
+scale = Vector2(1, 0.86)
+texture = ExtResource("3_glow")
+
+[node name="Pivot" type="Node2D" parent="ControlRoot/Visuals"]
+position = Vector2(0, 270)
+
+[node name="Body" type="Sprite2D" parent="ControlRoot/Visuals/Pivot"]
+centered = false
+offset = Vector2(-450, -870)
+texture = ExtResource("1_body")
+
+[node name="Fx" type="Node2D" parent="ControlRoot/Visuals"]
+
+[node name="Ambient" type="CPUParticles2D" parent="ControlRoot/Visuals/Fx"]
+material = SubResource("Mat_add")
+position = Vector2(20, -150)
+amount = 5
+lifetime = 4.2
+preprocess = 2.5
+local_coords = false
+texture = ExtResource("4_butterfly")
+emission_shape = 3
+emission_rect_extents = Vector2(150, 110)
+direction = Vector2(0, -1)
+spread = 40.0
+gravity = Vector2(0, -8)
+initial_velocity_min = 3.0
+initial_velocity_max = 14.0
+angular_velocity_min = -18.0
+angular_velocity_max = 18.0
+scale_amount_min = 0.045
+scale_amount_max = 0.10
+color = Color(0.72, 0.95, 1, 1)
+color_ramp = SubResource("Gradient_ambient")
+
+[node name="Anim" type="AnimationPlayer" parent="ControlRoot/Visuals"]
+libraries = {
+&"": SubResource("AnimationLibrary_main")
+}
+autoplay = "idle"
+
+[node name="Hitbox" type="Control" parent="ControlRoot"]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 0
+offset_left = -205.0
+offset_top = -415.0
+offset_right = 210.0
+offset_bottom = 275.0
+
+[node name="SelectionReticle" type="Control" parent="ControlRoot"]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 0
+offset_left = -228.0
+offset_top = -438.0
+offset_right = 233.0
+offset_bottom = 298.0
+mouse_filter = 2
+
+[node name="ThoughtBubbleLeft" type="Control" parent="ControlRoot"]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 0
+offset_left = -150.0
+offset_top = -385.0
+offset_right = -150.0
+offset_bottom = -385.0
+
+[node name="ThoughtBubbleRight" type="Control" parent="ControlRoot"]
+unique_name_in_owner = true
+layout_mode = 3
+anchors_preset = 0
+offset_left = 135.0
+offset_top = -395.0
+offset_right = 135.0
+offset_bottom = -395.0
+
