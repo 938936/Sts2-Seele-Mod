@@ -67,3 +67,184 @@
 6. 不要把控制台 `solver speed instant` 与 `act play_card` 放在同一并行工具调用块：两者执行顺序不确定，本次出牌先按普通速度跑完（1339ms）；必须先等 `solver status` 确认 `speed=instant` 再单独出牌（之后实测 64ms）。
 
 **验证（轨道光带版）：** 实机 `SEAPUNK_NORMAL`：普通速度第一次 `play_card` HTTP 耗时 1.42s（含 1.30s 演出），+0.54s 见三条原子轨道光带/量子位环/错位叠加六边形，+1.19s 见晶格护盾/轨道/量子位爆散与「量子叠加」飘字，+1.93s 无残留；第二次普通出牌 1.46s，+0.47s 清晰可见命中前三条倾斜椭圆轨道与彗尾弧，+1.19s 护盾，+1.93s 无残留。第一次格挡 0→7、量子叠加 3→5、能量 3→2；第二次 7→14、5→7、2→1；第三次普通速度 14→21、7→9、1→0；Instant 模式 64ms，格挡 21→28、量子叠加 9→11、能量 3→2，截图无残留。`godot.log` 有 `Creating new player for Sfx`，无缺贴图/音频/Tween 报错；PCK 848 个条目，已无 `liang_zi_hua_ribbon.png`。测试报告：`docs/测试报告/量子化轨道版特效音效测试_2026-12-23-09-54-03.md`（初版记录：`docs/测试报告/量子化特效音效测试_2026-12-22-23-50-00.md`）。预算：Meowa 实际 13/25 积分（丝带初版 5，已弃用 + 两段音效 4+4）；Updream 0/200。
+
+---
+
+> 案例：暗潮（2026-12-23）
+
+**用户需求：** 参考卡图（四颗带月牙弧与放射尖刺的绯红旋转能量环）与卡牌效果（失去 2 点生命，对随机敌人造成 3 点伤害 5 次），为「暗潮」添加音效和特效，**需要有弹射效果**；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **素材（Updream 0 / Meowa 4）**：能量环直接取自卡图右下角完整的一颗（`an_chao.png` 裁剪 `(1206, 946, 1926, 1666)`，四周补 80px 黑边到 880×880），黑底保留、Additive 叠加；`tools/vfx/make_an_chao.py` 用同一布局高斯模糊派生 `an_chao_orb_bloom.png`，用 numpy 本地画 `an_chao_impact.png`（白热核心 + 绯红放射尖刺 + 两道细长十字光）。音效 Meowa `audio sfx-generate` 各 1 秒：`an_chao_launch.mp3`（旋转能量环发射/弹射 whoosh）2 积分、`an_chao_hit.mp3`（沉闷冲击 + 金属共振）2 积分。
+- **结构**：`AnChaoPresentation : Node` 挂 `CombatVfxContainer` 做导演；`AnChaoOrbVfx` 复用**同一颗**能量环（Additive 核心 + 同布局 bloom + 4 个历史残影 + 4 层加色 `Line2D` 渐细拖尾，宽度固定 `OrbWidth = 196`）；`AnChaoImpactVfx` 每次命中生成绯红爆闪 + 两层扩散冲击环 + 11 根径向火花（固定尺寸，不随敌人 Hitbox 缩放）。
+- **单颗弹射物与 5 段随机目标对齐**：卡牌保留 `WithHitCount(5)` / `TargetingRandomOpponents` 不动，`.WithHitFx()` 去掉原版斩击火花，`.WithHitVfxNode(target => { presentation ??= AnChaoPresentation.Create(Owner.Creature); presentation.NextBounce(target); return null; })` 每段捕获真实随机目标并让能量环从上一命中点出发；`.BeforeDamage(async () => { await presentation.WaitBounceAsync(); presentation.Impact(); })` 等 `Cmd.Wait(0.12f)` 后命中，`Impact()` 与伤害同帧。`finally { presentation?.Complete(); }`：最后一段已命中则淡出，未命中（打断/Instant 提前结束）则 `Abort()` 停 whoosh 并快速溶解；`FreeAfter` 对“尚未入树”的 Instant 情况直接 `QueueFreeSafely`。
+- **弧线弹射**：每段用二次贝塞尔 `from → control → to`，`control = 中点 + upPerp * clamp(dist*0.24, 72, 155) * sign`，`sign` 按弹射序号正负交替，使弧线上下交替；`upPerp` 取指向屏幕上方的垂线。同一目标（单敌）时 `dist < 40`，固定向上/向下 150px 绕出再落回，仍能看出循环弹射。`from` 初始取施法者 `Hitbox` 右侧 78%、高度 46% 处（右手），之后更新为上一次实际命中点。
+- **音效节奏**：第一段 `PlayAnChaoLaunch()`（-2dB），后续每段 `PlayAnChaoBounce()`（同素材 -6.5dB、pitchVariation 0.10），新 whoosh 开始前 `StopSfx` 上一段；`Impact()` 再停 whoosh 并播 `PlayAnChaoHit()`（-2.5dB），避免 1 秒素材在 0.2 秒节奏里叠成一团。
+- **踩过的坑：** ① `CombatVfxContainer` 自身 z 已在战斗场景之上，子节点再设负 `ZIndex`（`-1/-2`）会继续下叠到场景后面，导致拖尾、残影、bloom 全不可见；去掉负 `ZIndex`，靠 `AddChild` 顺序（拖尾→残影→bloom→核心）分层。② 拖尾历史列表用 `Add` 追加到末尾，但采样代码把下标 0 当最新，`oldestAge` 恒为 0、可见性恒 false；改为 `Insert(0, ...)` 保持“新→旧”。`Line2D` 用 `ClearPoints()/AddPoint()` 重建点列（与 `KuaGuoHeiYeSlashVfx` 一致），点坐标要减去能量环当前 `GlobalPosition`。③ 本机抓帧脚本必须先 `SetProcessDpiAwareness(2)` 再 `PrintWindow`，否则窗口被当成 1708×960 且约 1.3s/帧；DPI 感知后为 2562×1440、约 0.04s/帧，用 numpy 转 RGB + PIL JPEG 可达 15–18 FPS。
+
+**验证：** 实机存档 1：多敌 `EXOSKELETONS_NORMAL` 普通速度抓帧可见能量环从希儿右手射出，拖尾/残影沿上下交替弧线在 4 个敌人间弹射 5 次，每次命中爆闪 + 双层冲击环 + 火花；玩家 70→68，敌人 27/29/30/26→24/26/27/20。单敌 `WATERFALL_GIANT_BOSS` 固定大小循环弹射，5 次伤害数字均为 3。`solver speed instant` 85ms 完成，HP 68→66、敌人总伤害 15，无 Tween/节点/资源报错。`godot.log` 有 `Creating new player for Sfx`，无缺贴图/异常；PCK 878 个条目含全部新资源。测试报告：`docs/测试报告/暗潮特效音效测试_2026-12-23-13-16-07.md`。预算：Meowa 实际 4/25 积分（2+2）；Updream 0/200。
+
+**修订（2026-12-23，动画加速）：** 按反馈将 `AnChaoPresentation.BounceSeconds` 由 0.20 改为 **0.12**，`AnChaoOrbVfx` 的 `TrailLifeSeconds` 0.22→0.16、残影采样 0.030/0.065/0.100/0.140→0.020/0.045/0.070/0.095。复测多敌 `EXOSKELETONS_NORMAL`：约 1.2s 内完成 5 段弹射（HTTP 出牌返回约 1.98s，含攻击动作），拖尾与残影仍完整；玩家 70→68，敌人 28/30/29/27→25/27/26/21；`godot.log` 无异常。
+
+**方案来源：** 卡图直接裁剪 + numpy/PIL 本地派生（`tools/vfx/make_an_chao.py`）；Meowa `audio sfx-generate`；`AttackCommand.ExecuteInternal` 中 `WithHitVfxNode` 在每段随机目标确定后调用、`BeforeDamage` 在伤害前调用的时序（同 `docs/开发经验/美术特效音效/多段随机攻击每颗流星-WithHitVfxNode捕获随机目标-不要改WithHitCount-global_position.md`）；实机抓帧与日志验证。
+
+---
+
+> 案例：幻蝶涟漪（2026-12-23）
+
+**用户需求：** 参考卡图（希儿在深蓝星夜中放出金白色能量斩，右侧是巨大的半透明冰蓝蝶翼）与卡牌效果（造成 10 点伤害；叠加：抽 2 张牌），为「幻蝶涟漪」添加音效和特效，效果自由发挥；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **素材（Updream 20 / Meowa 11）**：Updream `qwen-image-3.0-pro` 1:1 1K 生成纯黑底完整冰蓝半透明幻蝶（20 积分，`tools/vfx/source/huan_die_wing_raw.png`）；Meowa `image-2.5` detailed 1K 16:9 生成纯黑底金白色能量斩（5 积分，`huan_die_slash_raw.png`）；`tools/vfx/make_huan_die_lian_yi.py` 用亮度转 alpha + 同布局高斯模糊派生 `huan_die_wing.png` / `huan_die_wing_bloom.png` / `huan_die_slash.png` / `huan_die_slash_bloom.png`，并用 numpy 本地画 `huan_die_impact.png`（白热金芯 + 冰蓝外晕 + 放射尖刺）与 `huan_die_spark.png`（四角星屑）。音效 Meowa `audio sfx-generate` 各 1 秒：`huan_die_slash.mp3`（蝶翼扑动 + 金白斩击 whoosh）、`huan_die_impact.mp3`（水晶感金白爆闪）、`huan_die_ripple.mp3`（水滴涟漪铃音），共 6 积分。新贴图在 `.import` 中开 `mipmaps/generate=true` 后重新 import。
+- **两阶段结构**：`HuanDieLianYiPresentation : Node` 挂 `CombatVfxContainer` 做导演；`HuanDieLianYiCastVfx`（起手 0.30s：小幻蝶 + 金白斩击沿微上拱的二次贝塞尔从希儿右手飞向目标，斩击领先 24px，幻蝶用 `scale.x` 扇翅 + 星屑拖尾）；目标身后的巨大蝶翼（固定宽 560px）挂在 `BackCombatVfxContainer` 的独立 `_backRoot` 上，在 0.07–0.30s 从 `scale.x=0.12` 用 `Back/EaseOut` 展开，命中帧后淡出；`HuanDieLianYiImpactVfx`（命中帧：双层金白/冰蓝径向闪光、淡出的金白斩击回响、三圈椭圆 `Line2D` 水涟漪、圆形光环、12 根金/蓝径向火花、26 个星屑粒子）；`HuanDieLianYiRippleVfx`（仅叠加触发：第二圈冰蓝/金白椭圆涟漪 + 两只 96px/80px 小幻蝶沿上下两条贝塞尔弧线飞回希儿手边，带拖尾和到达柔光）。
+- **时序与自时钟**：`ImpactSeconds = 0.30f`、`AftermathSeconds = 0.36f`、`RippleSeconds = 0.42f`。卡牌 `OnPlay`：`WaitCastAsync()`（`Cmd.Wait(0.30)`）→ `DamageCmd.Attack(...).WithHitFx().BeforeDamage(() => presentation?.Impact())`（命中帧 `StopSfx` 施法音 + 播命中音 + 生成 ImpactVfx + 开始淡出蝶翼）→ 若存在量子叠加则 `RippleDraw()`（生成 RippleVfx + 播涟漪音）→ `CardPileCmd.Draw` / `SeleeHook.AfterDieJiaTrigger` → `WaitRippleAsync()`；否则 `WaitAftermathAsync()`；`finally { presentation?.Abort(); }`。`WaitAftermathAsync` / `WaitRippleAsync` 用导演 `_Process` 时钟的 `_aftermathEndsAt` / `_rippleEndsAt` + `TaskCompletionSource` 与 `Cmd.Wait(剩余 + 0.05)` 兜底（同 `ChunFengHuaYuPresentation`），因此抽牌动画本身的耗时会吃掉等待时间，不会在抽牌结束后再干等 0.42s；`Impact()` 在 `!IsInsideTree()`（Instant 模式）时直接 `Finish()`，不创建节点/不播音效。
+- **音效**：`SeleeAudio.PlayHuanDieCast()`（-2.5dB，返回 `AudioStreamPlayer?` 供命中帧 `StopSfx`）、`PlayHuanDieImpact()`（-1dB）、`PlayHuanDieRipple()`（-2dB），均带轻微 `pitchVariation`。
+
+**踩过的坑：**
+
+1. Updream `qwen-image-3.0-pro` 长提示词（含 "wing root at the left edge / no left wing / no character..." 等）首次请求 `INTERNAL_ERROR`（不计费），改用短句 "A single translucent ice-blue butterfly wing, glowing white-blue outline, ethereal anime game VFX asset, pure black background, no text" 复用同一节点重试即成功，且生成的是完整对称双翼，可直接用作 `scale.x` 展开的整只幻蝶。
+2. `sts2-agent` 的 HTTP `/action` 对指向性卡牌 `play_card` 必须同时带 `card_index` 与 `target_index`；只传 `card_index` 会返回 409，容易误判为出牌被阻塞。
+3. 目标身后的巨大蝶翼若挂 `CombatVfxContainer` 会盖住目标并洗白；挂 `BackCombatVfxContainer` 后目标保持在蝶翼前方，斩击/爆闪在 `CombatVfxContainer` 中压在目标前面，层次与卡图一致。
+4. 回程小幻蝶从目标飞向希儿，途中会被中央的出牌预览遮挡一部分；两只幻蝶走上下两条不同弧线（一上一下）并带星屑拖尾，仍能在预览两侧辨认，且 `RippleSeconds` 结束即导演可收尾。
+
+**验证：** 实机存档 1：多敌 `EXOSKELETONS_NORMAL` 普通速度抓帧确认起手幻蝶 + 金白斩击飞行、目标身后蝶翼展开、命中帧金白爆闪/椭圆涟漪/金色斩击回响/火花、叠加时第二圈涟漪与两只回程小幻蝶；能量 6→5、量子叠加 3→2、手牌 6→7、目标 30→21（外骨骼虫难杀上限 9）。清空量子叠加后复测：不出现第二圈涟漪和回程小幻蝶，手牌 6→5（不抽牌）、目标 30→21。`solver speed instant` 约 200ms 完成，数值正确、无报错。单敌 `WATERFALL_GIANT_BOSS`：蝶翼固定 560px 不随 BOSS 放大，BOSS 250→240、量子叠加 3→2、手牌 6→7。`godot.log` 有 `Creating new player for Sfx`，无缺贴图/音频/异常；`dotnet publish -c Debug` 校验通过，PCK 900 个条目含全部新资源。测试报告：`docs/测试报告/幻蝶涟漪特效音效测试_2026-12-23-15-51-04.md`。预算：Updream 实际 20/200；Meowa 实际 11/25。
+
+**方案来源：** 卡图元素拆解 + Updream/Meowa 生成主体素材 + PIL/numpy 本地派生（`tools/vfx/make_huan_die_lian_yi.py`）；导演/自时钟等待复用 `docs/开发经验/美术特效音效/卡牌演出式全屏动画-只压暗BgContainer-等音效播完-水晶碎片-Polygon2D-Line2D.md` 与 `ChunFengHuaYuPresentation` 的 `Task.WhenAny(_finished, Cmd.Wait(剩余))` 模式；`BackCombatVfxContainer` 分层同 `docs/开发经验/美术特效音效/屏幕中央展开光翼特效-AI单图+程序化分层-BackCombatVfxContainer-延迟施加能力-Cmd.Wait.md`；实机抓帧与日志验证。
+
+---
+
+> 案例：飞漾涤痕（2026-12-23）
+
+**用户需求：** 参考卡图（希儿在深蓝星夜中挥出青白水波新月斩，画面有巨大弧光与飞散水滴）与卡牌效果（造成 7 点伤害 3 次；每发动一次共鸣攻击本场耗能减 1），为「飞漾涤痕」添加音效和特效，效果自由发挥；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **素材（Updream 0 / Meowa 13）**：Meowa `image-2.5` detailed 1K 16:9 生成纯黑底「青白色水波新月斩」（5 积分，`tools/vfx/source/fei_yang_wave_raw.png`，弧形朝下、两端收尖，带水流丝带与水珠）。`tools/vfx/make_feiyang_dihen.py` 用亮度转 alpha + 同布局高斯模糊派生 `fei_yang_wave.png` / `fei_yang_wave_bloom.png`，并用 numpy 本地画 `fei_yang_impact.png`（白热核心 + 青蓝放射尖刺 + 斜向光条）、`fei_yang_drop.png`（水滴）、`fei_yang_spark.png`（四角菱形星屑）。音效 Meowa `audio sfx-generate`：`fei_yang_cast.mp3`（1s 手部水光蓄势 + 出刃，2 积分）、`fei_yang_hit.mp3`（1s 水刃斩击命中，2 积分）、`fei_yang_finish.mp3`（2s 涤荡巨浪终结，4 积分）。新贴图 `.import` 开 `mipmaps/generate=true` 后重新 import。
+- **三段水波与卡牌多段攻击对齐**：卡牌保留 `WithHitCount(3)` 不变，`.WithHitFx()` 去掉原版斩击火花；`.WithHitVfxNode(target => { presentation?.BeginWave(target); return null; })` 每段开始时按命中序号配置水波（0 右下斜斩、1 右上反斜斩、2 及以上为更宽的终结巨浪），`.BeforeDamage(async () => { await presentation.WaitWaveAsync(); presentation.Impact(); })` 等 `Cmd.Wait(0.16f)` 后触发命中特效/音效并紧接结算伤害；`OnPlay` 开头先 `WaitCastAsync()`（`Cmd.Wait(0.14f)`）放手部涟漪，最后 `WaitAfterglowAsync()`（`Cmd.Wait(0.34f)`），`finally { presentation?.Complete(); }` 区分“已命中→淡出”与“中途打断→Abort”。
+- **结构**：`FeiYangDiHenPresentation : Node` 挂 `CombatVfxContainer` 做导演，负责起手手部微光 + 两圈椭圆涟漪、施法音、三段水波、命中与收尾；`FeiYangDiHenWaveVfx : Node2D` 用二次贝塞尔弧线飞行（三层加色 `Line2D` 拖尾 + 水波核心/bloom，固定宽 600px，终结 820px），`Arrive(point)` 时把水波在目标处压扁拉长（`scale → (1.16, 0.42)`）做残影；`FeiYangDiHenImpactVfx : Node2D` 生成青白爆闪、水波残影、椭圆涟漪、径向光条、水滴与星屑粒子（普通 2 圈涟漪，终结 4 圈 + 圆形光环 + 第二道残影，尺寸全部固定，不读敌人 Hitbox）。
+- **音效节奏**：`SeleeAudio.PlayFeiYangCast()` 返回 `AudioStreamPlayer?` 供打断时 `StopSfx`；`PlayFeiYangHit(hitIndex, finisher)` 每段命中播放一次 `fei_yang_hit.mp3`（前两段 `basePitch = 1 + 0.05 * hitIndex` 略升，终结段降为 0.96 并叠播 `fei_yang_finish.mp3`）。施法音不中途截断，让 1s 素材自然收在第一次命中附近。
+
+**踩过的坑：**
+
+1. 水波本体在纯黑底生成后直接亮度转 alpha + Additive；若贴图会旋转/缩放，`.import` 必须开 mipmaps，否则 1376px 原图缩到 600px 再旋转会出现锯齿。
+2. 三段命中每段都调用 `WithHitVfxNode`，回调里只更新导演状态/启动新水波并返回 `null`，不要返回节点给目标 VFX 容器（`AddChildSafely(null)` 虽安全，但会把特效挂到错误层级）。
+3. 抓帧时鼠标停在目标敌人上会弹出「预测」说明浮层挡住画面中央；这是测试 UI，不是特效越界或遮挡。
+
+**验证：** 实机存档 1：多敌 `EXOSKELETONS_NORMAL` 普通速度抓帧约 10–14 FPS，可见手部涟漪 → 第一道右下斜斩命中（28→21）→ 第二道反斜斩命中（21→14）→ 第三道水平终结巨浪（双残影 + 四圈涟漪 + 光环 + 密集水滴星屑，14→7），能量 6→3，约 2.05s 后无残留。单敌 `WATERFALL_GIANT_BOSS`：水波/涟漪保持固定尺寸，不随 BOSS 放大，BOSS 250→229。`solver speed instant` 173ms 完成，BOSS 229→208，截图无残留。`godot.log` 有 `Creating new player for Sfx`，无缺贴图/音频/Tween/异常；`dotnet publish -c Debug` 校验通过，PCK 919 个条目含全部新资源。测试报告：`docs/测试报告/飞漾涤痕特效音效测试_2026-12-23-16-59-34.md`。预算：Updream 实际 0/200；Meowa 实际 13/25。
+
+**方案来源：** 卡图元素拆解（青白水波新月 + 水滴/星屑）+ Meowa 生成水波主体与三段音效 + PIL/numpy 本地派生（`tools/vfx/make_feiyang_dihen.py`）；多段攻击 `WithHitVfxNode` / `BeforeDamage` 时序复用 `docs/开发经验/美术特效音效/多段随机攻击每颗流星-WithHitVfxNode捕获随机目标-不要改WithHitCount-global_position.md` 与 `AnChaoPresentation` 模式；`Arrive` 压扁残影 + 固定尺寸命中爆闪参照 `HuanDieLianYiImpactVfx`；实机抓帧与日志验证。
+
+**修订（2026-12-23，改为目标位置直接出特效 + 间隔 75%）：** 按反馈删除 `FeiYangDiHenWaveVfx`（贝塞尔飞行/三层 `Line2D` 拖尾全部移除），新增 `FeiYangDiHenSlashVfx`：直接在目标 `VfxSpawnPosition` 生成水波新月，原地 0.72→1.06 倍放大并按各段角度扫入，无任何位移轨迹；`FeiYangDiHenPresentation` 改为 `BeginStrike/WaitStrikeAsync`。每段间隔由「攻击动作 0.12s + 飞行 0.16s = 0.28s」改为「攻击动作 0.12s + 原地斩击 0.09s = 0.21s」，即原来的 75%（`StrikeSeconds = 0.09f`）；抓帧命中间隔约 0.23s/0.29s（旧版约 0.39s/0.45s）。复测：多敌 28→7、能量 6→3；BOSS 250→229、固定尺寸；instant 133ms、229→208；`dotnet build` 0 警告 0 错误、`dotnet publish` 校验通过（919 条目）。
+
+**修订（2026-12-23，修复音画不同步）：** 反馈音效间隔比视觉更长。用波形包络查出根因：AI 原始 `fei_yang_hit_raw.mp3` 前 0.35s 是渐强气声，响度峰值在 **0.36s**（终结音主峰也在 0.18s），命中帧播放时人耳听到的命中声晚约 0.35s，长尾又拖过短促的三段特效。修复：`tools/vfx/make_feiyang_dihen.py` 用 `miniaudio` 解码后本地裁到瞬态起点并输出 PCM WAV（0 积分）——`fei_yang_hit.wav` 0.21s（峰值在 0.00s）、`fei_yang_finish.wav` 0.85s（峰值在 0.04s）、`fei_yang_cast.wav` 0.34s；删除旧 MP3，`SeleeAudio` 改用 WAV 且 `.import` 设 `compress/mode=0`。复测三段命中音起点与命中帧对齐、间隔 0.23s/0.29s 与特效一致，终结音 0.85s 与第三段爆闪同步收尾；`dotnet publish` 校验通过（919 条目，PCK 仅含 WAV），实机 28→7、能量 6→3，日志无缺音频/异常。
+
+---
+
+> 案例：羽落映花（2026-12-23）
+
+**用户需求：** 参考卡图（深蓝星夜中飘落的青蓝光羽、中央蓝色竖直光柱、地面光环与水晶花丛）与卡牌效果（对所有敌人造成 4 点伤害；未处于星环爆发时获得 1 层简并动能），为「羽落映花」添加音效和特效，效果自由发挥；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **素材（Updream 0 / Meowa 15）**：Meowa `image-2.5` detailed 1K 1:1 生成纯黑底「单根青蓝发光光羽」（5 积分，`tools/vfx/source/yu_luo_feather_raw.png`）；`tools/vfx/make_yu_luo_ying_hua.py` 用亮度转 alpha + 同布局高斯模糊派生 `yu_luo_feather.png` / `yu_luo_feather_bloom.png`（mipmaps 开），并用 numpy 本地画 `yu_luo_impact.png`（白热核心 + 8 瓣长短交替花瓣状放射 + 斜向光条）、`yu_luo_spark.png`（六角星屑）。音效 Meowa `audio sfx-generate`：飘落蓄势 2s（4 积分）、水晶花绽放 1s（2 积分）、光柱赐福 2s（4 积分），脚本用 `miniaudio` 解码后本地叠加合成的下行/上行水晶铃分音并输出 16-bit 单声道 PCM WAV（`yu_luo_cast.wav` 0.72s、`yu_luo_bloom.wav` 0.62s 瞬态在 0.00s、`yu_luo_bless.wav` 1.35s 主峰 0.24–0.32s），`.import` 设 `compress/mode=0`。
+- **结构**：`YuLuoYingHuaPresentation : Node` 挂 `CombatVfxContainer` 做导演（自时钟 `TaskCompletionSource` + `Cmd.Wait` 兜底，`finally { Abort(); }` 仅未命中时清场停音）；`YuLuoYingHuaCastVfx`（双椭圆地面光环 + 11 片小光羽绕身上升）；`YuLuoYingHuaFeatherVfx`（每敌一片 150px 大光羽，`_Process` 沿摇曳轨迹 0.46s 精准落到目标）；`YuLuoYingHuaBloomVfx`（命中帧水晶羽花：外 8 瓣 + 内 5 瓣 + 爆闪/柔光/涟漪/光环/火花/星屑/7 片飞散光羽粒子）；`YuLuoYingHuaBlessVfx`（后层 `BackCombatVfxContainer` 竖直光柱：两层柔光柱 + 蓝/青/白三线光束；前层地面光环、4 朵 `Scale=(1,0.52)` 贴地扁平光羽花、12 片上飘光羽）；`YuLuoYingHuaArt` 统一资源与 `AddPetal()`（按光羽贴图对角线方向 `FeatherAxisAngle=-0.845`、`FeatherDiagonalRatio=1.258` 换算旋转与偏移，`Position/Rotation/Scale` 用 Back/Out 从花心展开、到 `fadeStart` 淡出）。
+- **光羽当花瓣**：AI 光羽本身是沿对角线（根在左下、尖在右上）的单根羽毛；把多份同一贴图按角度放射并让羽根汇聚花心，即成为「水晶羽花」，无需再生成花朵贴图。贴地小花用父 `Node2D.Scale=(1,0.52)` 压扁整朵花伪造地面透视。
+- **时序**：`FallSeconds=0.46`（`WaitFallAsync` = `Cmd.Wait(0.46)`）→ `DamageCmd.Attack(...).TargetingAllOpponents(...).WithHitFx().BeforeDamage(() => { presentation?.Impact(); return Task.CompletedTask; })`：`Impact()` 停止施法音、在同一帧对所有 `HittableEnemies` 生成水晶花并播 `PlayYuLuoBloom()`，伤害与绽放同帧。若 `!Owner.Creature.HasPower<XingHuanBaoFaPower>()`（与求解器配方同判据）：`StartBlessing()` → `WaitBlessingAsync()`（0.42s 光柱峰值）→ `PowerCmd.Apply<JianBingDongNengPower>` → `WaitAfterBlessingAsync()`（0.28s）；否则 `WaitAftermathAsync()`（0.34s）。`StartBlessing` 在 `_finished`（Instant 模式已在入树前 `Finish()`）时直接返回，`_blessEndsAt=0` 使两个等待立即返回，数值即时结算。
+- **亮度控制**：首版爆闪（360/600px、alpha 1.0/0.62）使水晶花中心糊成白团；抓到命中帧后下调为 300/520px、alpha 0.78/0.46、柔光 0.18、花瓣 tint 0.74/0.90，并把爆闪淡出提前到 `LifetimeSeconds-0.20`，水晶羽花层次清晰。光柱在较暗背景下偏淡，把白色核心线加宽到 4.5px、alpha 1.0。
+
+**踩过的坑：**
+
+1. `TargetingAllOpponents` 攻击的 `BeforeDamage` 只在全部目标伤害前调用**一次**，`Impact()` 里应遍历 `combatState.HittableEnemies` 的 `VfxSpawnPosition` 为每个敌人生成绽放（`Create` 时记下的落点仅用于飘落动画）。
+2. 光柱放 `CombatVfxContainer` 会盖住并洗白希儿；放大后层 `BackCombatVfxContainer`（并在 `_ExitTree` 释放 `_backRoot`），地面光环/贴地花/上飘光羽留前层，层次与卡图一致。
+3. 「简并动能」施加时原版会自带绿色光效与飘字，是正常叠层；无星环爆发时卡牌自身 `WaitBlessingAsync` 的 0.42s 使 HTTP 出牌约 1.4s，星环爆发时无赐福约 1.1s，可作为「是否触发赐福」的旁证。
+4. 抓帧时鼠标悬停敌人会弹出游戏自带「预测/攻势」浮层遮挡画面；`play_card` 需等 `action_readiness.can_use_combat_actions=true`，否则 409。
+
+**验证：** 实机存档 1，多敌 `EXOSKELETONS_NORMAL` 普通速度抓帧（约 20 FPS）：0.15s 地面光环，0.2–0.46s 小光羽绕身 + 大光羽飘落，命中帧 4 敌各绽放水晶羽花，约 0.88–1.0s 光柱/地面光环/4 朵贴地光羽花/上飘光羽，1.6s 后无残留；敌人 28/30/29/27→24/26/25/23，能量 3→2，获得简并动能 1。星环爆发 3 层 + 简并动能 6 层时：无光柱/无贴地花/无飘字，伤害翻倍 4×2=8（30/26/28/29→22/18/20/21），简并动能 6→5（仅攻击牌自身结算递减），能量 6→5。`solver speed instant` 147ms，敌人各 -4、获得简并动能 1、无残留。单敌 `WATERFALL_GIANT_BOSS`：固定尺寸，250→246、获得简并动能 1。`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 校验通过（939 条目，PCK 含 4 张新贴图 + 3 个 WAV）；`godot.log` 有 `Creating new player for Sfx (Count: 3)`，无缺贴图/音频异常（日志中 2 条 `ObjectDisposedException: Godot.FontVariation` 来自第三方 `IntentGraph2` 切战斗重绘，与本卡无关）。测试报告：`docs/测试报告/羽落映花特效音效测试_2026-12-23-19-55-22.md`。预算：Updream 实际 0/200；Meowa 实际 15/25（余额 298→283）。
+
+**方案来源：** 卡图元素拆解（光羽 + 中央光柱 + 地面光环/花丛）+ Meowa 生成光羽与三段音效 + PIL/numpy 本地派生（`tools/vfx/make_yu_luo_ying_hua.py`）；导演自时钟等待复用 `ChunFengHuaYuPresentation` / `HuanDieLianYiPresentation` 的 `Task.WhenAny(_finished, Cmd.Wait(剩余))` 模式，`BackCombatVfxContainer` 分层同光翼案例，单片花瓣放射思路同 `docs/开发经验/美术特效音效/血滴命中与白花包裹角色演出-导演自计时-花瓣去黑边反预乘-花瓣基点避开血条-mipmaps.md`；实机抓帧与日志验证。
+
+**修订（2026-12-23，多敌改为单个共享爆发 + 天降光束）：** 按反馈「多敌不要分裂多个特效，采用同一个伤害特效（参考图：淡青横向飞溅爆发——中央高窄尖峰 + 左右锯齿水流条纹）；参考『溯回海语的摇篮』把泪滴改为快速从天而降的光束」重做伤害段：
+
+- 删除 `YuLuoYingHuaFeatherVfx` / `YuLuoYingHuaBloomVfx` 与 `yu_luo_impact.png`；新增 `YuLuoYingHuaBeamVfx`（单束 0.36s 加速下坠的三层 `Line2D` 光束 + 头部柔光 + 羽尖朝下的光羽头 + 两片拖尾光羽）与 `YuLuoYingHuaBurstVfx`（整次出牌只生成一个共享爆发：`width=max(1100, 敌群跨度+760)` 均匀缩放，`BaseAnchor=0.88` 把贴图飞溅基线对齐敌群中心；`yu_luo_burst.png` 用 Meowa `image-2.5` detailed 1K 16:9 生成纯黑底中央尖峰 + 左右横向飞溅（5 积分），亮度转 alpha + 同布局 bloom；0.20s 展开 / 0.12s 停留 / 0.52s 淡出 + 柔光/短白闪/星屑/9 片飞散光羽）。`YuLuoYingHuaPresentation` 的 `_targets` 改存 `Creature`，起手/命中各测一次 `TryMeasureGroup` 得敌群中心与跨度；`FallSeconds=0.36`，卡牌 `.WithAttackerAnim(null, 0f)` 去掉挥砍使光束命中与伤害同帧。赐福光柱/地面光环/贴地花逻辑不变。
+- 复测（全窗口 2562×1440 抓帧）：3 敌 `CONSTRUCT_MENAGERIE_NORMAL` 见光束自上方急速落下 → 命中帧单个淡青爆发横跨三名敌人（各 -4，60/70/70→56/66/66），希儿处光柱/贴地花并施加简并动能 1；4 敌 `EXOSKELETONS_NORMAL` 同样只有一个爆发（30/29/26/27→26/25/22/23，各 -4）；星环爆发态无光柱/无飘字、伤害翻倍为 8（60/70/70→52/62/62）、简并动能 6→5、能量 6→5；`solver speed instant` 181ms、数值正确无残留；BOSS 250→246、爆发固定 1100 宽；`dotnet publish -c Debug` 校验通过（941 条目，含 `yu_luo_burst(_bloom)`，无 `yu_luo_impact` / 旧 Vfx 脚本），`godot.log` 无任何 ERROR/Exception，有 `Creating new player for Sfx`。测试报告同文件（追加「六、修订记录」）。预算追加 Meowa 5，累计 **20/25**（余额 298→278）；Updream 0/200。
+- **抓帧陷阱（重要）**：用 `win_control.py` 的 `_grab_printwindow` 自写抓帧脚本时，必须在 `find_window` / `window_info` **之前**调用 `wc._set_dpi_aware()`；否则窗口被当成 1708×960，只能截到游戏左上约 2/3，右侧敌人与光柱被裁掉，本次曾因此误判「光束不可见」。另外 `GetViewport().GetVisibleRect()` 返回 1920×1080、`GetFinalTransform()` 缩放 1.333，实际 canvas 坐标（`VfxSpawnPosition`）→ 2562×1440 全窗口物理像素 = ×1.333。
+
+---
+
+> 案例：永恒=一瞬（2026-12-23）
+
+**用户需求：** 参考卡图（深蓝宇宙中希儿举手触碰白蓝超新星，长放射星芒 + 右侧蓝色能量弧）与卡牌效果（0 费：造成 10 点伤害，获得 2 层量子叠加，施加 2 层量子坍缩，固有、消耗），为「永恒=一瞬」添加音效和特效，效果自由发挥；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **概念**：「时间凝滞 → 一瞬斩击 → 量子反馈」。0–0.52s 在希儿上方展开后层白蓝超新星与双向旋转的刻度星盘，指针加速扫两圈、12 道星光流线向中心汇聚（施法音：上升凝滞涌动 + 加速钟表滴答 + 冻结点击）；0.52s 命中帧指针定格 12 点、星盘冻结并炸开，一道极细白蓝星光线从超新星直贯目标，目标处爆发 660px 固定尺寸超新星，星盘碎成 6 段弧环 + 14 片晶体碎片 + 12 根径向光箭 + 26 个高阻尼星屑（高速射出后几乎悬停），同帧播晶体斩击 + 低频轰鸣并结算伤害；随后希儿处叠加星光收束 + 四角星脉冲（上行水晶铃，同帧施加量子叠加），目标处靛紫光环/流线内坍缩 + 两枚反向菱形封印（下行坍缩音，同帧施加量子坍缩），尾段 0.42s 淡出。整段普通速度约 1.7–1.8s。
+- **素材（Updream 20 / Meowa 12）**：Updream `qwen-image-3.0-pro` 1:1 1K 一次成功生成纯黑底白蓝超新星 + 右侧蓝色能量弧（20 积分，`tools/vfx/source/yong_heng_star_raw.png`，余额 690→670）；`tools/vfx/make_yong_heng_yi_shun.py` 以亮度转 alpha、裁边 1024、同布局高斯模糊派生 `yong_heng_star.png` / `yong_heng_star_bloom.png`，并用 numpy 本地画 `yong_heng_shard.png`（72×136 细长晶体）与 `yong_heng_glint.png`（96×96 四角星光）。Meowa `audio sfx-generate` 四段：2s 时间凝滞 4 积分、2s 晶体斩击命中 4 积分、1s 叠加铃音 2 积分、1s 坍缩音 2 积分；脚本用 miniaudio 解码后本地混音并输出 16-bit 单声道 PCM WAV（`yong_heng_cast.wav` 0.62s / `yong_heng_impact.wav` 0.95s / `yong_heng_bless.wav` 0.44s / `yong_heng_collapse.wav` 0.46s），`.import` 设 `compress/mode=0`。
+- **结构**：`YongHengYiShunPresentation : Node` 挂 `CombatVfxContainer` 做导演（自时钟 TCS + `Cmd.Wait` 兜底 + `finally Abort()`）；`YongHengYiShunSkyVfx` 挂 `BackCombatVfxContainer`（超新星、双层星盘 `Line2D` 圆环 + 24 根长短刻度、双层指针、12 条汇聚流线；`_Process` 手动驱动星体缩放脉动、旋转与指针角度，`Burst()` 瞬间定格并闪白/外扩淡出，`UpdateMotion` 用 `burst` 标志把旋转速度从 0.42 降到 0.035 表现「时间停止」）；`YongHengYiShunInstantVfx` 生成于目标世界坐标，三层 `Line2D` 星光线以 `_beamStart = starPoint - targetPoint` 直接跨屏，加三层渐变 `CutLine` 刀光、目标超新星/柔光/短白闪、三层 `Line2D` 冲击环、6 段刚性星盘碎弧（`ArcPoints(98, -0.4, 0.8)` 飞出悬停）、14 片晶体碎片、12 根径向光箭、`CpuParticles2D` 高阻尼星屑；`YongHengYiShunBlessVfx` / `YongHengYiShunCollapseVfx` 为前层小特效；`YongHengYiShunArt` 统一资源与 `CirclePoints` / `ArcPoints`。
+- **时序**：`OnPlay` → `WaitWindupAsync()`（`Cmd.Wait(0.52)`）→ `DamageCmd.Attack(...).WithAttackerAnim(null, 0f).WithHitFx().BeforeDamage(() => presentation?.Impact())` → `StartBlessing()` → `WaitBlessingAsync()`（0.20s 导演时钟）→ `PowerCmd.Apply<LiangZiDieJiaPower>` → `StartCollapse()` → `WaitCollapseAsync()`（0.18s）→ `PowerCmd.Apply<LiangZiTanSuoPower>` → `WaitTailAsync()`（0.42s）；`Abort()` 在 `_tailDone.Task.IsCompleted` 时为空操作，否则立即停全部音效并释放前后层节点。Instant 模式下 `WaitWindupAsync` 0ms 返回、`Impact()` 发现 `!IsInsideTree()` 直接 `Finish()`，后续等待立即返回，实机 160ms 完成。
+- **音效节奏**：命中素材原始峰值在 0.35s，脚本从 0.332s 裁切使峰值落在 0–0.02s，命中帧听感与视觉同帧；施法音在命中帧 `StopSfx` 截断。`SeleeAudio.PlayYongHengCast/PlayYongHengBless/PlayYongHengCollapse` 返回 `AudioStreamPlayer?`，`PlayYongHengImpact` 在伤害帧播放。
+- **调参**：后层超新星 820px / 峰值 alpha 0.94 / bloom 0.44 / 柔光 0.28；目标命中超新星 660px / bloom 740px / 短白闪 600px（0.86 alpha 仅 0.18s）。抓帧确认角色与敌人层次清晰、未整屏洗白。四张新贴图 `.import` 开 `mipmaps/generate=true`（缩放/旋转防锯齿）。
+
+**踩过的坑：**
+
+1. 新导入的 WAV 默认 `compress/mode=2`，与已有 WAV 的 PCM 配置不一致；需改为 `compress/mode=0` 后重新 `godot --headless --import`，同时给会缩放/旋转的新 PNG 开 `mipmaps/generate=true`。
+2. `readonly` 字段不能在类内方法（包括 `Create` 的对象初始化器）里赋值，导演持有的 `_caster` / `_target` 改为普通字段。
+3. `PrintWindow` 抓帧单帧耗时波动大（本次 0.15–0.5s/帧），需通过后台 POST 的 `lead` 延迟让关键帧落在蓄势、命中与反馈段；首帧抓到的可能是出牌前的旧画面，不要据此判断特效没出现。
+4. 日志里的 `ObjectDisposedException: Godot.FontVariation` 均来自第三方 `IntentGraph2.Scenes.NIntentGraphCanvas.DrawIcon`，与本卡 VFX 无关；按 `Selee.SeeleCode.Vfx` / `YongHengYiShun` 过滤确认无本卡异常。
+
+**验证：** 实机存档 1：多敌 `EXOSKELETONS_NORMAL` 普通速度抓帧可见超新星 + 刻度星盘 + 指针蓄势 → 星光线贯穿 + 目标超新星/星盘碎弧/晶体碎片/冲击环 → 希儿叠加星光与收束环、目标靛紫坍缩封印；能量 6→6、量子叠加 3→5、目标 0 号 29→20（「难杀 9」上限）、量子坍缩 2 层、卡牌消耗，约 1.7s 后无残留。单敌 `WATERFALL_GIANT_BOSS`：超新星/星盘/爆发/封印固定尺寸不随 BOSS 放大，BOSS 250→240、量子叠加 3→5、量子坍缩 2 层、能量 3→3。`solver speed instant` 160ms 完成，30→21、叠加 3→5、坍缩 2 层、能量 3→3、无残留。`dotnet build` 0 警告 0 错误；`dotnet publish -c Debug` 校验通过，PCK 963 条目含新贴图/WAV/VFX 脚本；`godot.log` 有 `Creating new player for Sfx (Count: 4)`，无本卡缺资源/Tween/异常。测试报告：`docs/测试报告/永恒一瞬特效音效测试_2026-12-23-23-16-34.md`。预算：Updream 实际 20/200；Meowa 实际 12/25。
+
+**方案来源：** 卡图元素拆解（超新星 + 右侧蓝色能量弧 + 「永恒=一瞬」时间凝滞主题）+ Updream 生成超新星主体 + Meowa 生成四段音效 + numpy/PIL 本地派生/合成（`tools/vfx/make_yong_heng_yi_shun.py`）；导演自时钟等待、`BackCombatVfxContainer` 分层、`WithAttackerAnim(null, 0f)` 与 `Abort` 清理复用本文「春风化雨 / 羽落映花」案例与 `docs/开发经验/美术特效音效/屏幕中央展开光翼特效-AI单图+程序化分层-BackCombatVfxContainer-延迟施加能力-Cmd.Wait.md`；实机抓帧与日志验证。
+
+---
+
+> 案例：初醒新芽（2026-12-24）
+
+**用户需求：** 参考卡图（蓝白发光莲花、蓝紫光柱、蓝色小花地、斜向放射蓝光）和卡牌效果（0 费能力牌：获得量子叠加/能量/愈合/星环能级，并附加每回合失血能力），添加音效和特效；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **素材分工**：Updream `qwen-image-3.0-pro`（3:4 1K，纯黑底）一次生成「蓝紫丝带 + 暖金核心」光柱本体（20 积分，`tools/vfx/source/chu_xing_xin_ya_ribbon_raw.png`），不生成整朵花。`tools/vfx/make_chu_xing_xin_ya.py` 本地派生：alpha = luma^0.90，裁边时在**本体与辉光都保留 64px 透明边**；辉光在原尺寸上直接高斯模糊 alpha(20)/RGB(26) 并加增益，因此 `chu_xing_xin_ya_ribbon.png` 与 `_bloom.png` 画布、内容位置完全一致，可共用同一 `Position/Scale`。地景五瓣蓝花 `chu_xing_xin_ya_blossom.png` 用 numpy/PIL 本地画（0 积分）。莲花复用「凋零，只为盛开」的宽/细花瓣与辉光贴图（`diao_ling_petal_a/c`），外瓣染冷蓝、内瓣染暖金，省去重复生成。
+- **结构**：`ChuXingXinYaPresentation : Node2D` 导演（TCS + `Cmd.Wait` + `finally Abort()`），`ChuXingXinYaVfx : Node2D` 统一时间轴。后层挂 `BackCombatVfxContainer`：丝带光柱（bloom + body）、柔光晕；前层挂导演（`CombatVfxContainer`）：花心暖光、7 条斜向柔光束（soft_glow 拉伸 + 旋转枢轴）、3 个椭圆地环、9 片宽外瓣 + 8 片细内瓣、12 朵地景蓝花、4 颗紫/金/薄荷/青恩惠光球（对应量子叠加/能量/愈合/星环能级）、`CpuParticles2D` 星尘/花瓣飘散和 16 个环境星 + 13 个径向爆发星。
+- **花瓣布局**：外瓣角度 `0/±25/±50/±72/±88°`、长度 190–214；内瓣 `±12/±38/±62/±84°`、长度 116–136；`Start = 0.02 + 0.22*(1-|angle|/90) + extraDelay`（内瓣 +0.04），`OpenSpan=0.64`，0.92s 前完全展开。花瓣锚点、去黑边、mipmaps 与 `DiaoLingFlowerVfx` 相同；花心基点设为脚底上方 12，避开血条。
+- **时序**：`BloomSeconds=0.92`、`TotalSeconds=2.35`、`FadeStart=1.74`。`WaitBloomAsync()`（`Cmd.Wait(0.92)`）→ `Impact()`：同帧播放祝福音效、记录 `_blessAt` 并在 Vfx 中触发闪光/金色+蓝色脉冲环/射线增强与延长/径向星爆/4 颗恩惠光球 → 依次 `PowerCmd.Apply`/`PlayerCmd.GainEnergy` → `WaitFinishAsync()` → `finally Abort()`。导演多留 `TailSeconds=0.55` 让 2s 祝福钟音播完。
+- **音效**：Meowa `audio sfx-generate` 生成 2s「绽放」（风 + 微光）与 2s「水晶竖琴 + 暖钟祝福」，共 8 积分；存 `Selee/audio/chu_xing_xin_ya_{cast,bless}.mp3`，`SeleeAudio.PlayChuXingXinYaCast()` 返回播放器、`PlayChuXingXinYaBless()` 也返回播放器，`Abort` 时一起 `StopSfx`。
+
+**踩过的坑：**
+
+1. **`Sprite2D.Centered=false` 时 `Position` 不随自身 `Scale` 缩放**：首版丝带用 `Position=(-w/2, -h + sink/scale)` 且 `Scale=ribbonScale`，结果 1K 贴图被摆到 `y=-1432…-692` 的屏幕外，抓帧只剩代码画的白色 `Line2D` 光柱。改为 `Centered=true`、`Position=(0, -h*scale*0.5 + sink)`、`Scale=ribbonScale`（或把像素偏移写进会乘 `Scale` 的 `Offset`）。
+2. **代码硬白线会变成“针”**：`Line2D` 白色 5px 竖线叠在 AI 光柱上会直穿角色和增益飘字；AI 光柱自带暖金核心后直接删掉代码光柱，只保留花心柔光与素材本体。
+3. **Power 卡的角色 `powerup` 动画会短暂遮住花心**：角色动画的粉色大蝴蝶/光团在祝福帧附近出现，抓帧时不要误判为本卡特效颜色错误；本卡只对齐花心与祝福音效。
+4. **高 DPI 抓帧**：`wc.find_window/window_info` 之前先 `wc._set_dpi_aware()`；`PrintWindow` 在本机只返回 1708×960 内容却被当作 2562×1440（下方黑边、0.5–1 fps）。改用 `ImageGrab` + `AttachThreadInput/SetForegroundWindow` 约 13 fps，可完整覆盖 2.35s 演出。
+
+**验证：** 实机存档1 海洋混混战斗：正常速度 13 FPS 抓帧覆盖完整演出（花苞 → 盛开 → 祝福帧 → 淡出），5 项增益正确到账（能量 3→5、量子叠加 3→6、愈合 0→10、星环能级 0→30、初醒新芽 0→2）；导演日志 Impact=0.925s / Completed=2.352s / Finish=2.905s；`solver speed instant` 446ms 完成、增益 5→7/6→9/10→20/30→60/2→4、Abort=0.000s、截图无残留；`godot.log` 无缺贴图/音频/Tween 报错，`Creating new player for Sfx` 3 次；`dotnet publish -c Debug` 校验通过。测试报告：`docs/测试报告/初醒新芽特效音效测试_2026-12-24-10-04-36.md`。预算：Updream 实际 20/200，Meowa 实际 8/25。
+
+**方案来源：** 卡图与卡牌效果；Updream `qwen-image-3.0-pro` 光柱素材；Meowa `audio sfx-generate` 两条音效；复用 `DiaoLingFlowerVfx` 花瓣扇形与 `RuWanXinWingsVfx` 的 bloom 派生法；`docs/开发经验/美术特效音效/血滴命中与白花包裹角色演出-导演自计时-花瓣去黑边反预乘-花瓣基点避开血条-mipmaps.md`、`屏幕中央展开光翼特效-AI单图+程序化分层-BackCombatVfxContainer-延迟施加能力-Cmd.Wait.md`。
+
+---
+
+> 案例：暗影洪流（2026-12-24）
+
+**用户需求：** 参考卡图（Q 版希儿手持紫白镰刀，被绯红白热圆形刀环、红色爱心与星屑环绕）和卡牌效果（2 费稀有攻击：对所有敌人造成 12 点伤害 2 次；共鸣：获得 2 层简并动能），添加音效和特效；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **概念**：「聚潮 → 绯影潮 → 紫电潮 → 共鸣爆发」。0–0.34s 聚潮环展开；两段潮汐新月波分别自左向右（绯红）与自右向左（紫色变体）横扫整排敌人；若持有简并动能，环先内缩再炸开，出现紫白脉冲环、反向旋转的量子菱形、绯红爆闪、爱心与星屑，同时施加减并动能。
+- **素材（Updream 40 / Meowa 12）**：Updream `qwen-image-3.0-pro` 生成两张纯黑底图：16:9 1K「绯红白热新月潮汐波」（20 积分）与 1:1 1K「镂空绯红白热镰刀环 + 爱心/星屑」（20 积分；长提示词首次 `INTERNAL_ERROR` 不计费，复用同一 `node_id` 改短提示词后成功）。Meowa `audio sfx-generate` 四段：聚潮 2s（4）、斩击 1s（2）、重击 1s（2）、共鸣 2s（4）。`tools/vfx/make_an_ying_hong_liu.py` 用亮度转 alpha + 同画布高斯 bloom 派生 `wave`/`wave_bloom` 与 `ring`/`ring_bloom`；`violet_variant()` 在保持白热核心（`min(rgb)` 高时保留原色）的同时把绯红体染成紫色，得到 `wave_violet`/`wave_violet_bloom`，无需再生成第二张波；`flash`/`heart`/`spark` 用 numpy/PIL 本地画（0 积分）。四条音效按包络裁掉静音尾，输出 16-bit 单声道 PCM WAV（瞬态在 0–0.08s）。
+- **结构**：`AnYingHongLiuPresentation : Node2D` 导演挂 `CombatVfxContainer`，持有 `AnYingHongLiuVfx`（聚潮环/后层柔光/环绕爱心/共鸣爆发）与 `AnYingHongLiuWaveVfx`（每段波一个节点）。后层柔光挂 `BackCombatVfxContainer`，由 Vfx 的 `_ExitTree` 释放；环、菱形、脉冲环、爆闪、切线、爱心与星屑都在前层。波节点 `GlobalPosition = 敌群中心`，`FlipH = rightward` 让白热刀尖始终朝行进方向。
+- **多敌对齐**：`WithHitVfxNode(target => { presentation?.BeginWave(target); return null; })` 在 AoE 下会对**每个敌人**各调用一次，用 `_waveArmed` 保证一段只创建一条波；`BeforeDamage(async () => { await presentation.WaitWaveAsync(); presentation.Impact(); })` 等 `Cmd.Wait(0.18)` 后命中，`Impact()` 推进 `_waveCount` 并触发波爆闪/切线/火花与第一或第二段音效，伤害紧随其后同帧结算。宽度 `max(1100, 敌群跨度 + 760)`，高度按纹理比例；环固定 640px、爆闪固定 440/520px，不读敌人 Hitbox。
+- **共鸣**：`HasGongMing` 仍保留在攻击之后判断（与求解器 `GongMingActive` 在伤害后判断一致）。为真时 `StartResonance()`（音效 + 环内缩再外爆）→ `WaitResonanceAsync()`（`Cmd.Wait(0.34)`）→ `PowerCmd.Apply<JianBingDongNengPower>` → `WaitFinishAsync()`（导演时钟 TCS + `Cmd.Wait(剩余+0.08)` 兜底）；无共鸣直接 `WaitFinishAsync()`。`finally { presentation?.Abort(); }`：`_completed` 后为空操作，未完成则停两条音效并整棵导演子树释放。
+- **时长**：聚潮 0.34s + 两次（攻击动作 0.12s + 波扫 0.18s）→ 第二次命中约 0.94s；无共鸣 1.52s、有共鸣 1.78s 结束，多留 0.36s 尾音。
+
+**踩过的坑：**
+
+1. 潮汐波素材的亮尖在左侧：若波要自左向右行进，必须 `FlipH=true`，否则亮尖朝后像尾巴；第二段自右向左用未翻转的紫色变体，视觉上才是两股对撞的潮汐。
+2. 导演字段 `_finished` 若是 `TaskCompletionSource`，不能写 `if (_finished)`；用独立的 `_completed` 布尔做守卫，TCS 只用于 `Task.WhenAny`。
+3. `WithHitVfxNode` 在 AoE 下每个目标调用一次，直接 `BeginWave` 会生成 N 条重叠波；用 `_waveArmed` 去重，`Impact()` 时清掉并在 `_waveCount` 计段。
+4. 抓帧时 `godmode` 会附带 `STRENGTH_POWER 999999999`，攻击牌伤害被严重放大；验证卡牌数值时不要开 `godmode`（本卡测试中曾误开，立即关闭后重测）。
+5. 与「初醒新芽」相同：2562×1440 下 `PrintWindow` 约 3–4 FPS，1.8–2.1s 演出只能抓 10–13 帧，靠后台线程 POST 出牌 + 多轮重抓覆盖各阶段；抓帧脚本在 `find_window` 前先 `wc._set_dpi_aware()`。
+
+**验证：** 实机存档1 `CONSTRUCT_MENAGERIE_NORMAL`：无共鸣正常速度 1.75s，敌人 60/70/70→36/46/46，能量 12→10，无简并动能；带 2 层简并动能正常速度 2.08s，敌人→12/22/22（24×2），简并动能 2→3，能量 3→1，抓帧可见聚潮环 → 绯红波 → 紫色反扫波 → 共鸣菱形/脉冲环/爱心/星屑 → 「简并动能」飘字；`solver speed instant` 555ms，数值正确、截图无残留；`WATERFALL_GIANT_BOSS` 250→202，波宽/环保持固定尺寸；`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 校验通过（PCK 1005 条目含全部新资源）；`godot.log` 有 `Creating new player for Sfx` 7 次，无本卡缺贴图/音频/Tween/异常。测试报告：`docs/测试报告/暗影洪流特效音效测试_2026-12-24-12-22-30.md`。预算：Updream 实际 40/200；Meowa 实际 12/25。
+
+**方案来源：** 卡图元素拆解（镂空绯红白热镰刀环 + 爱心 + 白热新月波）与「洪流」两段反扫概念；Updream 生成波/环主体，Meowa 生成四段音效，本地派生紫色变体与 flash/heart/spark；多敌共享波/切线与 `WithHitVfxNode`/`BeforeDamage` 时序复用「羽落映花」「暗潮」经验；导演 TCS + `Cmd.Wait` 兜底与 `BackCombatVfxContainer` 分层复用「初醒新芽」「永恒=一瞬」；实机抓帧与日志验证。

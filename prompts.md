@@ -7,6 +7,24 @@ todo
 请进行git提交并准备上传创意工坊。
 创意工坊的更新说明只需要简要说明更新的功能和修复的问题，不需要说明细节和实现方法。
 
+请参考卡图和卡牌效果为卡牌"暗影洪流"添加音效和特效。
+卡图：
+可以借助 @motion-showreel @game-assets @updream-cli 进行开发
+updream预算200积分
+meowa预算25积分
+
+请参考卡图和卡牌效果为卡牌"永恒=一瞬"添加音效和特效，效果自由发挥。
+卡图：
+可以借助 @motion-showreel @game-assets @updream-cli 进行开发
+updream预算200积分
+meowa预算25积分
+
+请参考卡图和卡牌效果为卡牌"暗潮"添加音效和特效，需要有弹射效果。
+卡图：
+可以借助 @motion-showreel @game-assets @updream-cli 进行开发
+updream预算200积分
+meowa预算25积分
+
 请为商店、休息处、联机宝箱（手）添加希儿的模型，替换占位的亡灵契约师素材。
 参考现有的战斗模型、mod内角色图片进行开发。
 可以借助 @motion-showreel @game-assets @updream-cli 进行开发

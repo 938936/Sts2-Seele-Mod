@@ -13,3 +13,5 @@
 **验证：** 存档1 BOSS 瀑布巨兽，升级「天坠的星辉+」（2 段）：抓帧见两颗红色流星依次从 BOSS 左上方斜落，各 0.5s 命中，HP 250→243→236；日志 BaseLib Sfx 播放器 Count 1→2（两次重叠音效），无缺资源报错。测试报告：`docs/测试报告/天坠的星辉特效音效测试_2026-12-16-19-14-22.md`。
 
 **再修订（第三轮反馈）：** 特效大小不再随目标 Hitbox 变化，固定为「墨影幻灵」（Vantom）对应的大小。Vantom 的 `Bounds` 为 404×441，但 `Visuals`（SpineSprite）`scale = 0.25`，`NCreature.UpdateBounds` 得 Hitbox 高 ≈ 110.25，旧规则下限 `max(·, 120)` 抬到 120 → 基准半径 `clamp(0.93·120, 230, 330)·1.6 = 368`。`KuaGuoHeiYeDeChenXiPresentation` 新增 `FixedTargetSize = 120f` 并在 `Create` 固定 `_size`，不再读 `targetNode.Hitbox.Size.Y`。报告：`docs/测试报告/跨过黑夜的晨曦特效固定大小测试_2026-12-17-11-53-27.md`。
+
+> 案例：暗潮（2026-12-23）——同一模式也可只驱动**一颗**弹射物。`WithHitVfxNode` 每段只调用 `presentation.NextBounce(target)` 更新下一段弧线（不再每段新建节点），`BeforeDamage` 等 `Cmd.Wait(0.12f)` 后调用同一个 `Impact()`；弹射起点为上一命中点，二次贝塞尔 `control` 交替朝上/朝下；`finally { presentation?.Complete(); }` 区分“最后一段已命中→淡出”与“提前打断→Abort”。细节与负 `ZIndex` / 拖尾历史顺序的坑见 `docs/开发经验/美术特效音效/卡牌自定义特效与音效-代码生成VFX节点-Additive黑底-BaseLib-ModAudio-AutoModAudio.md` 的「案例：暗潮」；测试报告：`docs/测试报告/暗潮特效音效测试_2026-12-23-13-16-07.md`。

@@ -28,6 +28,27 @@ internal static class SeleeAudio
     private const string ChunFengWindFile = "chun_feng_hua_yu_wind.mp3";
     private const string ChunFengBlessFile = "chun_feng_hua_yu_bless.mp3";
     private const string LiangZiHuaFile = "liang_zi_hua.wav";
+    private const string AnChaoLaunchFile = "an_chao_launch.mp3";
+    private const string AnChaoHitFile = "an_chao_hit.mp3";
+    private const string HuanDieCastFile = "huan_die_slash.mp3";
+    private const string HuanDieImpactFile = "huan_die_impact.mp3";
+    private const string HuanDieRippleFile = "huan_die_ripple.mp3";
+    private const string FeiYangCastFile = "fei_yang_cast.wav";
+    private const string FeiYangHitFile = "fei_yang_hit.wav";
+    private const string FeiYangFinishFile = "fei_yang_finish.wav";
+    private const string YuLuoCastFile = "yu_luo_cast.wav";
+    private const string YuLuoBloomFile = "yu_luo_bloom.wav";
+    private const string YuLuoBlessFile = "yu_luo_bless.wav";
+    private const string YongHengCastFile = "yong_heng_cast.wav";
+    private const string YongHengImpactFile = "yong_heng_impact.wav";
+    private const string YongHengBlessFile = "yong_heng_bless.wav";
+    private const string YongHengCollapseFile = "yong_heng_collapse.wav";
+    private const string ChuXingXinYaCastFile = "chu_xing_xin_ya_cast.mp3";
+    private const string ChuXingXinYaBlessFile = "chu_xing_xin_ya_bless.mp3";
+    private const string AnYingHongLiuCastFile = "an_ying_hong_liu_cast.wav";
+    private const string AnYingHongLiuSlashFile = "an_ying_hong_liu_slash.wav";
+    private const string AnYingHongLiuImpactFile = "an_ying_hong_liu_impact.wav";
+    private const string AnYingHongLiuResonanceFile = "an_ying_hong_liu_resonance.wav";
 
     public static void PlaySweep()
     {
@@ -170,6 +191,204 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return null;
         return Audio.PlaySfx(LiangZiHuaFile, volume: -1.5f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>
+    /// First launch of 「暗潮」: spinning crimson ring leaves the caster's hand. The returned player
+    /// is cut when the orb lands so the whoosh never smears into the impact. Null outside a live
+    /// (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayAnChaoLaunch()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(AnChaoLaunchFile, volume: -2f, pitchVariation: 0.04f);
+    }
+
+    /// <summary>Short ricochet whoosh for each following bounce of 「暗潮」.</summary>
+    public static AudioStreamPlayer? PlayAnChaoBounce()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(AnChaoLaunchFile, volume: -6.5f, pitchVariation: 0.10f);
+    }
+
+    /// <summary>Impact of one 「暗潮」 bounce, played on the damage frame.</summary>
+    public static void PlayAnChaoHit()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(AnChaoHitFile, volume: -2.5f, pitchVariation: 0.06f);
+    }
+
+    /// <summary>
+    /// Wing flutter and golden slash whoosh of 「幻蝶涟漪」, played while the butterfly and slash
+    /// fly toward the target. The returned player is cut on the hit frame so the whoosh never
+    /// smears into the impact. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayHuanDieCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(HuanDieCastFile, volume: -2.5f, pitchVariation: 0.04f);
+    }
+
+    /// <summary>Crystalline golden-white burst of 「幻蝶涟漪」, played on the damage frame.</summary>
+    public static void PlayHuanDieImpact()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(HuanDieImpactFile, volume: -1f, pitchVariation: 0.04f);
+    }
+
+    /// <summary>Ripple chime of 「幻蝶涟漪」, played when the 叠加 draw sends two butterflies back.</summary>
+    public static void PlayHuanDieRipple()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(HuanDieRippleFile, volume: -2f, pitchVariation: 0.05f);
+    }
+
+    /// <summary>
+    /// Opening hand-ripple shimmer of 「飞漾涤痕」. The returned player lets the director cut it if
+    /// the play is interrupted before the first wave lands. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayFeiYangCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(FeiYangCastFile, volume: -2f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>
+    /// Water-blade hit of one 「飞漾涤痕」 wave, played on the damage frame. The pitch climbs a
+    /// little on the first two hits; the third hit is the finishing wave with an extra crash.
+    /// </summary>
+    public static void PlayFeiYangHit(int hitIndex, bool finisher)
+    {
+        if (TestMode.IsOn) return;
+        float basePitch = finisher ? 0.96f : 1f + 0.05f * (hitIndex % 3);
+        Audio.PlaySfx(FeiYangHitFile, volume: finisher ? -1f : -2f, pitchVariation: 0.035f, basePitch: basePitch);
+        if (finisher)
+        {
+            Audio.PlaySfx(FeiYangFinishFile, volume: -1f, pitchVariation: 0.02f);
+        }
+    }
+
+    /// <summary>
+    /// Feather-fall wind and descending chimes of 「羽落映花」, played when the feathers start
+    /// falling. The returned player is cut on the hit frame so the wind never smears into the
+    /// bloom. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayYuLuoCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(YuLuoCastFile, volume: -2f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>Crystal feather-flower bloom of 「羽落映花」, played on the damage frame.</summary>
+    public static void PlayYuLuoBloom()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(YuLuoBloomFile, volume: -1f, pitchVariation: 0.04f);
+    }
+
+    /// <summary>
+    /// Rising light-pillar blessing of 「羽落映花」, played when 简并动能 is gained. The returned
+    /// player lets the director cut it if the play is interrupted. Null outside a live (non-test)
+    /// combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayYuLuoBless()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(YuLuoBlessFile, volume: -2f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>
+    /// Rising time-stop swell and accelerating clock ticks of 「永恒=一瞬」, played the moment the
+    /// card starts. The returned player is cut on the impact frame so the freeze click never smears
+    /// into the slash. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayYongHengCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(YongHengCastFile, volume: -1.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Crystalline starlight slash and boom of 「永恒=一瞬」, played on the damage frame.</summary>
+    public static void PlayYongHengImpact()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(YongHengImpactFile, volume: -0.5f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>Ascending superposition chimes of 「永恒=一瞬」, played as 量子叠加 is gained.</summary>
+    public static AudioStreamPlayer? PlayYongHengBless()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(YongHengBlessFile, volume: -2.5f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>Inward quantum collapse seal of 「永恒=一瞬」, played as 量子坍缩 is applied.</summary>
+    public static AudioStreamPlayer? PlayYongHengCollapse()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(YongHengCollapseFile, volume: -2f, pitchVariation: 0.03f);
+    }
+
+    /// <summary>
+    /// Blooming wind and rising shimmer of 「初醒新芽」, played the moment the card is played. The
+    /// returned player lets the card cut it if the play is interrupted before the bloom opens.
+    /// Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayChuXingXinYaCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(ChuXingXinYaCastFile, volume: -2f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Crystalline harp-and-bell blessing of 「初醒新芽」, played when the lotus has fully opened and
+    /// the card grants its boons.
+    /// </summary>
+    public static AudioStreamPlayer? PlayChuXingXinYaBless()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(ChuXingXinYaBlessFile, volume: -1.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Shadow vortex gathering and spinning up around the caster of 「暗影洪流」, played the moment
+    /// the card starts. The returned player lets the card cut it if the play is interrupted before
+    /// the waves land. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayAnYingHongLiuCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(AnYingHongLiuCastFile, volume: -2f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// One torrent wave of 「暗影洪流」 landing on the damage frame. The first wave uses a slightly
+    /// lower pitch with a soft impact layer; the second violet wave is louder and brighter.
+    /// </summary>
+    public static void PlayAnYingHongLiuSlash(int hitIndex)
+    {
+        if (TestMode.IsOn) return;
+        bool second = hitIndex >= 1;
+        Audio.PlaySfx(
+            AnYingHongLiuSlashFile,
+            volume: second ? -1f : -2.5f,
+            pitchVariation: 0.03f,
+            basePitch: second ? 1.07f : 0.94f);
+        Audio.PlaySfx(
+            AnYingHongLiuImpactFile,
+            volume: second ? -1.5f : -5.5f,
+            pitchVariation: 0.03f,
+            basePitch: second ? 1.04f : 0.96f);
+    }
+
+    /// <summary>
+    /// Resonant violet-crimson chime of 「暗影洪流」 when 共鸣 grants 简并动能. The returned player
+    /// lets the director cut it if the play is interrupted. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayAnYingHongLiuResonance()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(AnYingHongLiuResonanceFile, volume: -1.5f, pitchVariation: 0.025f);
     }
 
     /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>

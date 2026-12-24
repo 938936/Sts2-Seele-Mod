@@ -525,3 +525,37 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 **再修订（第二轮反馈）：** ① 镰刀贴图反了（刃尖向后勾）→ `Sprite2D.FlipH = true` 水平镜像，锚点 U 同步改成 `1-U`；② 圆弧半径 +60%：`SizeScale = 1.6f`，`_radius = clamp(0.93·目标高度, 230, 330) * 1.6`。报告：`docs/测试报告/跨过黑夜的晨曦特效调整测试_2026-12-16-17-34-14.md`。
 
 **再修订（第三轮反馈）：** 特效大小固定，不再随目标 Hitbox 高低变化——固定为墨影幻灵（Vantom）对应大小（`FixedTargetSize = 120f`，其 Bounds 441 × Visuals.Scale 0.25 ≈ 110 → 旧规则下限 120 → 半径 368）。报告：`docs/测试报告/跨过黑夜的晨曦特效固定大小测试_2026-12-17-11-53-27.md`。
+
+---
+
+## 21. 本次案例：初醒新芽
+
+需求：参考卡图（蓝白发光莲花 + 蓝紫光柱 + 蓝色花田 + 斜向放射蓝光）和效果（量子叠加、能量、愈合、星环能级、每回合失血能力），添加音效和特效。Updream 200 / Meowa 25。
+
+实现要点：
+
+- 素材：Updream `qwen-image-3.0-pro` 3:4 1K 纯黑底生成**蓝紫丝带 + 暖金核心光柱**（20 积分，一次成功）；`tools/vfx/make_chu_xing_xin_ya.py` 派生同画布同布局的 `chu_xing_xin_ya_ribbon.png` / `_bloom.png`（均留 64px 透明边、原地高斯模糊）与 numpy 本地绘制的五瓣蓝花 `chu_xing_xin_ya_blossom.png`。莲花复用 `diao_ling_petal_a/c` 及 glow，外瓣冷蓝、内瓣暖金。
+- 结构：`ChuXingXinYaPresentation : Node2D`（导演，TCS + `Cmd.Wait` + `finally Abort()`）+ `ChuXingXinYaVfx : Node2D`（统一时间轴）。后层 `BackCombatVfxContainer`：丝带光柱 + 柔光晕；前层：花心暖光、7 条斜向柔光束、3 个椭圆地环、9 外瓣 + 8 内瓣、12 朵地景蓝花、4 颗紫/金/薄荷/青恩惠光球、CpuParticles 星尘/花瓣、环境星 + 径向爆发星。
+- 尺寸：外瓣 0/±25/±50/±72/±88° 长 190–214；内瓣 ±12/±38/±62/±84° 长 116–136；0.92s 开完；花心基点脚底上方 12 避开血条。
+- 时序：`BloomSeconds=0.92`、`TotalSeconds=2.35`、`FadeStart=1.74`、`TailSeconds=0.55`。`WaitBloomAsync` → `Impact()` 同帧触发祝福音效、金/蓝脉冲环、闪光、射线增强、径向星爆、4 颗恩惠光球 → 依次 `PowerCmd.Apply`/`GainEnergy` → `WaitFinishAsync` → `Abort`。
+- 音效：Meowa `audio sfx-generate` 2s 绽放 + 2s 水晶竖琴祝福（4+4=8 积分）；`SeleeAudio.PlayChuXingXinYaCast/Bless` 返回 `AudioStreamPlayer?`，`Abort` 时一起 `StopSfx`。
+- 踩坑：① `Sprite2D` 的 `Centered=false` 时 `Position` 不乘自身 `Scale`（丝带被摆到屏幕外）→ 改 `Centered=true`、`Position=(0, -h*scale/2+sink)`；② AI 光柱自带核心后删掉硬白 `Line2D`，否则会“穿过”角色与飘字；③ Power 卡角色 `powerup` 动画的大蝴蝶会短暂遮住花心，不要误判为 VFX 颜色错；④ 高 DPI 抓帧用 `ImageGrab` + 强制前台约 13 fps，`PrintWindow` 只返回 1708×960 内容。
+- 验证：实机存档1 海洋混混战斗，正常速度抓帧覆盖全演出，能量 3→5、量子叠加 3→6、愈合 0→10、星环能级 0→30、初醒新芽 0→2；日志 Impact=0.925s / Completed=2.352s / Finish=2.905s；`solver speed instant` 446ms 完成、Abort=0.000s、无残留；`Creating new player for Sfx` 3 次，无缺贴图/音频/Tween 报错。详细记录见 `docs/开发经验/美术特效音效/卡牌自定义特效与音效-代码生成VFX节点-Additive黑底-BaseLib-ModAudio-AutoModAudio.md`，测试报告 `docs/测试报告/初醒新芽特效音效测试_2026-12-24-10-04-36.md`。
+- 预算：Updream 实际 20/200；Meowa 实际 8/25。
+
+---
+
+## 22. 本次案例：暗影洪流
+
+需求：参考卡图（绯红白热镂空镰刀环 + 爱心/星屑 + 紫白镰刀）和效果（对所有敌人造成 12 点伤害 2 次；共鸣：获得 2 层简并动能），添加音效和特效。Updream 200 / Meowa 25。
+
+实现要点：
+
+- 概念：**聚潮 → 绯影潮 → 紫电潮 → 共鸣爆发**。0–0.34s 聚潮环（640px 固定）展开，后层绯红柔光 + 10 颗环绕爱心；两段潮汐新月波分别自左向右（绯红，`FlipH=true` 让白热刀尖朝前）与自右向左（紫色变体，未翻转）横扫整排敌人；持有简并动能时环内缩再外爆，出现紫白脉冲环、反向量子菱形、绯红爆闪、9 颗爱心与星屑，0.34s 后施加 2 层简并动能。
+- 素材：Updream `qwen-image-3.0-pro` 16:9 1K 潮汐波（20）+ 1:1 1K 镰刀环（20；长提示词首次 `INTERNAL_ERROR` 不计费，复用 `node_id` 改短句成功）；Meowa `audio sfx-generate` 聚潮 2s(4) + 斩击 1s(2) + 重击 1s(2) + 共鸣 2s(4) = 12。`tools/vfx/make_an_ying_hong_liu.py` 派生同画布 bloom、**保留白热核心的紫色变体**（`min(rgb)` 高时保留原色）以及本地 numpy 的 flash/heart/spark；四条音效裁静音尾输出 PCM WAV。
+- 结构：`AnYingHongLiuPresentation : Node2D` 导演挂 `CombatVfxContainer`，持有 `AnYingHongLiuVfx`（环/后层柔光/爱心/共鸣）与每段一个 `AnYingHongLiuWaveVfx`；后层柔光挂 `BackCombatVfxContainer`，`_ExitTree` 释放。
+- 多敌对齐：AoE 下 `WithHitVfxNode` 对**每个敌人**各调用一次，用 `_waveArmed` 去重保证一段只建一条波；`BeforeDamage` 里 `await WaitWaveAsync()`（`Cmd.Wait(0.18)`）→ `Impact()` 推进 `_waveCount`，波爆闪/四层切线/火花/爱心/音效与伤害同帧。波宽 `max(1100, 敌群跨度+760)`，环/爆闪固定尺寸不读 Hitbox。
+- 时序：`HasGongMing` 保持在攻击后判断（与求解器一致）；无共鸣 `NoResonanceTotalSeconds=1.52`、有共鸣 `ResonanceTotalSeconds=1.78`，多留 0.36s 尾音；`finally Abort()` 未完成时停聚潮/共鸣音效并整棵子树释放。
+- 踩坑：① 波素材亮尖在左，自左向右必须 `FlipH=true`；② 导演 TCS 若叫 `_finished`，守卫要用独立的 `_completed` 布尔，不能 `if (_finished)`；③ `godmode` 附带 999999999 力量会污染伤害数值，验证卡牌数值时不要开；④ 2562×1440 下 `PrintWindow` 约 3–4 FPS，1.8–2.1s 演出抓 10–13 帧。
+- 验证：存档1 `CONSTRUCT_MENAGERIE_NORMAL`：无共鸣 1.75s，敌人 60/70/70→36/46/46，能量 12→10；带 2 层简并动能 2.08s，敌人→12/22/22（24×2），简并动能 2→3，能量 3→1，抓帧见聚潮环→绯红波→紫色反扫→共鸣菱形/脉冲环/爱心/星屑→「简并动能」飘字；`solver speed instant` 555ms、数值正确无残留；`WATERFALL_GIANT_BOSS` 250→202、固定尺寸；`dotnet publish -c Debug` 校验通过（PCK 1005 条目），`Creating new player for Sfx` 7 次，无本卡缺贴图/音频/Tween/异常。详细记录见 `docs/开发经验/美术特效音效/卡牌自定义特效与音效-代码生成VFX节点-Additive黑底-BaseLib-ModAudio-AutoModAudio.md`，测试报告 `docs/测试报告/暗影洪流特效音效测试_2026-12-24-12-22-30.md`。
+- 预算：Updream 实际 40/200（650→610）；Meowa 实际 12/25（268→256）。
