@@ -7,14 +7,14 @@ namespace Selee.SeleeCode.Vfx;
 /// <summary>
 /// Visual timeline of 「量子化」.
 ///
-/// 0.00–0.52s: three tilted orbital light trails (atom-like ellipses with comet arcs and square
-///             qubit "electrons") assemble and spin around the caster while square qubits snap
-///             into a ring, pixel dust rises from her feet and two misaligned hex outlines (cyan
-///             and violet) rotate into alignment — the quantum state superposing.
-/// 0.52s      : <see cref="Impact"/> snaps the lattice shut: the orbits kick outward, a crystalline
-///             hex shield flashes open, a shock ring expands and a burst of square qubits flies out.
-/// 0.52–1.30s : the shield holds for a beat, then dissolves with the orbital trails and qubit ring
-///             until everything is gone at <see cref="TotalSeconds"/>.
+/// 0.00–0.312s: three tilted orbital light trails (atom-like ellipses with comet arcs and square
+///              qubit "electrons") assemble and spin around the caster while square qubits snap
+///              into a ring, pixel dust rises from her feet and two misaligned hex outlines (cyan
+///              and violet) rotate into alignment — the quantum state superposing.
+/// 0.312s      : <see cref="Impact"/> snaps the lattice shut: the orbits kick outward, a crystalline
+///               hex shield flashes open, a shock ring expands and a burst of square qubits flies out.
+/// 0.312–0.78s : the shield holds for a beat, then dissolves with the orbital trails and qubit ring
+///               until everything is gone at <see cref="TotalSeconds"/>.
 ///
 /// The card calls <see cref="Impact"/> on the same frame it gains Block and Quantum Superposition.
 /// The node lives under the presentation director, which frees it (and the back-layer orbit root)
@@ -22,8 +22,12 @@ namespace Selee.SeleeCode.Vfx;
 /// </summary>
 public partial class LiangZiHuaVfx : Node2D
 {
-    public const float ImpactSeconds = 0.52f;
-    public const float TotalSeconds = 1.30f;
+    public const float ImpactSeconds = 0.312f;
+    public const float TotalSeconds = 0.78f;
+
+    // Timeline constants below are authored for the 0.6x-shortened run; particle speeds/damps are
+    // scaled by 1/0.6 so each burst covers the same distance within its shorter lifetime.
+    private const float MotionScale = 1f / 0.6f;
 
     private const string QubitPath = MainFile.ResPath + "/images/scenes/vfx/liang_zi_hua_qubit.png";
     private const string QubitHollowPath = MainFile.ResPath + "/images/scenes/vfx/liang_zi_hua_qubit_hollow.png";
@@ -350,7 +354,7 @@ public partial class LiangZiHuaVfx : Node2D
             {
                 Sprite = sprite,
                 BaseScale = baseScale,
-                Delay = 0.025f + 0.0135f * i,
+                Delay = 0.015f + 0.0081f * i,
                 Tint = tint,
             });
         }
@@ -477,19 +481,19 @@ public partial class LiangZiHuaVfx : Node2D
             Position = new Vector2(0f, _feetOffsetY - 12f),
             Emitting = true,
             Amount = 14,
-            Lifetime = 0.55f,
+            Lifetime = 0.33f,
             LocalCoords = true,
             EmissionShape = CpuParticles2D.EmissionShapeEnum.Rectangle,
             EmissionRectExtents = new Vector2(130f, 8f),
             Direction = new Vector2(0f, -1f),
             Spread = 24f,
-            Gravity = new Vector2(0f, -25f),
-            InitialVelocityMin = 40f,
-            InitialVelocityMax = 110f,
-            DampingMin = 10f,
-            DampingMax = 30f,
-            AngularVelocityMin = -60f,
-            AngularVelocityMax = 60f,
+            Gravity = new Vector2(0f, -25f * MotionScale),
+            InitialVelocityMin = 40f * MotionScale,
+            InitialVelocityMax = 110f * MotionScale,
+            DampingMin = 10f * MotionScale,
+            DampingMax = 30f * MotionScale,
+            AngularVelocityMin = -60f * MotionScale,
+            AngularVelocityMax = 60f * MotionScale,
             ScaleAmountMin = 0.06f,
             ScaleAmountMax = 0.13f,
             ColorRamp = gradient,
@@ -518,19 +522,19 @@ public partial class LiangZiHuaVfx : Node2D
             OneShot = true,
             Explosiveness = 0.95f,
             Amount = 20,
-            Lifetime = 0.62f,
+            Lifetime = 0.372f,
             LocalCoords = true,
             EmissionShape = CpuParticles2D.EmissionShapeEnum.Sphere,
             EmissionSphereRadius = 96f,
             Direction = new Vector2(0f, -1f),
             Spread = 180f,
-            Gravity = new Vector2(0f, -25f),
-            InitialVelocityMin = 110f,
-            InitialVelocityMax = 270f,
-            DampingMin = 70f,
-            DampingMax = 140f,
-            AngularVelocityMin = -120f,
-            AngularVelocityMax = 120f,
+            Gravity = new Vector2(0f, -25f * MotionScale),
+            InitialVelocityMin = 110f * MotionScale,
+            InitialVelocityMax = 270f * MotionScale,
+            DampingMin = 70f * MotionScale,
+            DampingMax = 140f * MotionScale,
+            AngularVelocityMin = -120f * MotionScale,
+            AngularVelocityMax = 120f * MotionScale,
             ScaleAmountMin = 0.10f,
             ScaleAmountMax = 0.24f,
             ColorRamp = gradient,
@@ -547,10 +551,10 @@ public partial class LiangZiHuaVfx : Node2D
 
         float baseScale = BackGlowWidth / _backAura.Texture.GetWidth();
         float open = EaseOutCubic(Step(t, 0f, ImpactSeconds));
-        float settle = EaseOutCubic(Step(t, ImpactSeconds, TotalSeconds - 0.08f));
-        float fade = 1f - Smooth(Step(t, 0.62f, TotalSeconds - 0.12f));
-        float pulse = _impacted ? 0.08f * (1f - Step(ie, 0f, 0.35f)) : 0f;
-        float alpha = (0.18f * Smooth(Step(t, 0f, 0.44f)) + pulse) * fade;
+        float settle = EaseOutCubic(Step(t, ImpactSeconds, TotalSeconds - 0.048f));
+        float fade = 1f - Smooth(Step(t, 0.372f, TotalSeconds - 0.072f));
+        float pulse = _impacted ? 0.08f * (1f - Step(ie, 0f, 0.21f)) : 0f;
+        float alpha = (0.18f * Smooth(Step(t, 0f, 0.264f)) + pulse) * fade;
 
         _backAura.Scale = Vector2.One * baseScale * Mathf.Lerp(0.72f, 1.0f, open) * (1f + 0.06f * settle);
         _backAura.Modulate = new Color(0.52f, 0.84f, 1f, alpha);
@@ -561,14 +565,14 @@ public partial class LiangZiHuaVfx : Node2D
         if (_orbits.Count == 0) return;
 
         float assemble = EaseOutCubic(Step(t, 0f, ImpactSeconds));
-        float appear = Smooth(Step(t, 0.02f, 0.24f));
-        float fade = 1f - Smooth(Step(t, 0.86f, TotalSeconds));
-        float impactFlash = _impacted ? 1f - Step(ie, 0f, 0.26f) : 0f;
+        float appear = Smooth(Step(t, 0.012f, 0.144f));
+        float fade = 1f - Smooth(Step(t, 0.516f, TotalSeconds));
+        float impactFlash = _impacted ? 1f - Step(ie, 0f, 0.156f) : 0f;
 
         float orbitScale = Mathf.Lerp(0.42f, 1.0f, assemble);
         if (_impacted)
         {
-            orbitScale *= 1f + 0.18f * EaseOutExpo(Step(ie, 0f, 0.28f)) + 0.08f * Smooth(Step(ie, 0.28f, 0.78f));
+            orbitScale *= 1f + 0.18f * EaseOutExpo(Step(ie, 0f, 0.168f)) + 0.08f * Smooth(Step(ie, 0.168f, 0.468f));
         }
 
         float trackAlpha = (0.22f + 0.10f * impactFlash) * appear * fade;
@@ -582,10 +586,10 @@ public partial class LiangZiHuaVfx : Node2D
             var o = _orbits[i];
 
             float speedFactor = Mathf.Lerp(0.55f, 1f, assemble);
-            if (_impacted) speedFactor *= 1f + 0.45f * (1f - Step(ie, 0f, 0.35f));
-            o.Phase += o.Direction * o.Speed * speedFactor * dt;
+            if (_impacted) speedFactor *= 1f + 0.45f * (1f - Step(ie, 0f, 0.21f));
+            o.Phase += o.Direction * o.Speed * speedFactor * dt * MotionScale;
 
-            float tilt = Mathf.Lerp(o.StartTilt, o.FinalTilt, assemble) + 0.045f * Mathf.Sin(t * 1.6f + i * 1.9f);
+            float tilt = Mathf.Lerp(o.StartTilt, o.FinalTilt, assemble) + 0.045f * Mathf.Sin(t * 1.6f * MotionScale + i * 1.9f);
             float cosT = Mathf.Cos(tilt);
             float sinT = Mathf.Sin(tilt);
 
@@ -669,12 +673,12 @@ public partial class LiangZiHuaVfx : Node2D
 
     private void UpdateSuperHexes(float t)
     {
-        float fade = 1f - Smooth(Step(t, 0.455f, 0.535f));
+        float fade = 1f - Smooth(Step(t, 0.273f, 0.321f));
 
         if (_superHexCyan != null && IsInstanceValid(_superHexCyan))
         {
-            float alpha = 0.58f * Smooth(Step(t, 0.08f, 0.24f)) * fade;
-            float conv = EaseOutCubic(Step(t, 0.08f, ImpactSeconds));
+            float alpha = 0.58f * Smooth(Step(t, 0.048f, 0.144f)) * fade;
+            float conv = EaseOutCubic(Step(t, 0.048f, ImpactSeconds));
             _superHexCyan.Rotation = Mathf.Lerp(-0.62f, 0f, conv);
             _superHexCyan.Scale = Vector2.One * Mathf.Lerp(1.26f, 1.0f, conv);
             _superHexCyan.Modulate = new Color(1f, 1f, 1f, alpha);
@@ -682,8 +686,8 @@ public partial class LiangZiHuaVfx : Node2D
 
         if (_superHexViolet != null && IsInstanceValid(_superHexViolet))
         {
-            float alpha = 0.48f * Smooth(Step(t, 0.14f, 0.30f)) * fade;
-            float conv = EaseOutCubic(Step(t, 0.14f, ImpactSeconds));
+            float alpha = 0.48f * Smooth(Step(t, 0.084f, 0.18f)) * fade;
+            float conv = EaseOutCubic(Step(t, 0.084f, ImpactSeconds));
             _superHexViolet.Rotation = Mathf.Lerp(0.68f, 0f, conv);
             _superHexViolet.Scale = Vector2.One * Mathf.Lerp(0.86f, 1.0f, conv);
             _superHexViolet.Modulate = new Color(1f, 1f, 1f, alpha);
@@ -694,18 +698,18 @@ public partial class LiangZiHuaVfx : Node2D
     {
         if (_qubitRing == null || !IsInstanceValid(_qubitRing)) return;
 
-        float flash = _impacted ? 1f - Step(ie, 0f, 0.24f) : 0f;
-        float ringAlpha = _impacted ? 1f - Smooth(Step(ie, 0.32f, 0.76f)) : 1f;
-        float ringScale = 1f + 0.24f * EaseOutExpo(Step(ie, 0f, 0.30f)) + 0.10f * Smooth(Step(ie, 0.30f, 0.78f));
+        float flash = _impacted ? 1f - Step(ie, 0f, 0.144f) : 0f;
+        float ringAlpha = _impacted ? 1f - Smooth(Step(ie, 0.192f, 0.456f)) : 1f;
+        float ringScale = 1f + 0.24f * EaseOutExpo(Step(ie, 0f, 0.18f)) + 0.10f * Smooth(Step(ie, 0.18f, 0.468f));
         _qubitRing.Scale = Vector2.One * ringScale;
-        _qubitRing.Rotation = 0.26f * EaseOutCubic(Step(ie, 0f, 0.78f));
+        _qubitRing.Rotation = 0.26f * EaseOutCubic(Step(ie, 0f, 0.468f));
 
         foreach (var cell in _qubits)
         {
             if (!IsInstanceValid(cell.Sprite)) continue;
 
-            float appear = Step(t, cell.Delay, cell.Delay + 0.16f);
-            float alphaIn = Step(t, cell.Delay, cell.Delay + 0.055f);
+            float appear = Step(t, cell.Delay, cell.Delay + 0.096f);
+            float alphaIn = Step(t, cell.Delay, cell.Delay + 0.033f);
             float pop = appear <= 0f ? 0f : EaseOutBack(appear);
             float scale = cell.BaseScale * pop * (1f + 0.20f * flash);
             cell.Sprite.Scale = Vector2.One * scale;
@@ -725,19 +729,19 @@ public partial class LiangZiHuaVfx : Node2D
             return;
         }
 
-        float appear = Step(ie, 0f, 0.05f);
-        float grow = EaseOutExpo(Step(ie, 0f, 0.24f));
-        float fade = 1f - Smooth(Step(ie, 0.36f, 0.78f));
-        float pulseWindow = Step(ie, 0.22f, 0.34f) * (1f - Step(ie, 0.34f, 0.44f));
-        float pulse = 1f + 0.018f * Mathf.Sin(ie * 9f) * pulseWindow;
+        float appear = Step(ie, 0f, 0.03f);
+        float grow = EaseOutExpo(Step(ie, 0f, 0.144f));
+        float fade = 1f - Smooth(Step(ie, 0.216f, 0.468f));
+        float pulseWindow = Step(ie, 0.132f, 0.204f) * (1f - Step(ie, 0.204f, 0.264f));
+        float pulse = 1f + 0.018f * Mathf.Sin(ie * 9f * MotionScale) * pulseWindow;
 
         _hexRoot.Scale = Vector2.One * Mathf.Lerp(1.32f, 1.0f, grow) * pulse;
-        _hexRoot.Rotation = Mathf.Lerp(-0.24f, 0f, EaseOutCubic(Step(ie, 0f, 0.40f)));
+        _hexRoot.Rotation = Mathf.Lerp(-0.24f, 0f, EaseOutCubic(Step(ie, 0f, 0.24f)));
         _hexRoot.Modulate = new Color(1f, 1f, 1f, appear * fade);
 
         if (_hexInner != null && IsInstanceValid(_hexInner))
         {
-            _hexInner.Rotation = -0.18f + 0.46f * EaseOutCubic(Step(ie, 0f, 0.78f));
+            _hexInner.Rotation = -0.18f + 0.46f * EaseOutCubic(Step(ie, 0f, 0.468f));
         }
     }
 
@@ -750,10 +754,10 @@ public partial class LiangZiHuaVfx : Node2D
             return;
         }
 
-        float grow = EaseOutCubic(Step(ie, 0f, 0.36f));
+        float grow = EaseOutCubic(Step(ie, 0f, 0.216f));
         _pulseRing.Scale = Vector2.One * Mathf.Lerp(0.82f, 1.62f, grow);
         _pulseRing.Width = Mathf.Lerp(6f, 1.8f, grow);
-        _pulseRing.Modulate = new Color(1f, 1f, 1f, 0.85f * (1f - Step(ie, 0.04f, 0.38f)));
+        _pulseRing.Modulate = new Color(1f, 1f, 1f, 0.85f * (1f - Step(ie, 0.024f, 0.228f)));
     }
 
     private void UpdateFlash(float ie)
@@ -766,9 +770,9 @@ public partial class LiangZiHuaVfx : Node2D
         }
 
         float baseScale = 560f / _flash.Texture.GetWidth();
-        float grow = EaseOutExpo(Step(ie, 0f, 0.32f));
+        float grow = EaseOutExpo(Step(ie, 0f, 0.192f));
         _flash.Scale = Vector2.One * baseScale * Mathf.Lerp(0.55f, 1.0f, grow);
-        _flash.Modulate = new Color(0.62f, 0.90f, 1f, 0.30f * (1f - Step(ie, 0.04f, 0.34f)));
+        _flash.Modulate = new Color(0.62f, 0.90f, 1f, 0.30f * (1f - Step(ie, 0.024f, 0.204f)));
     }
 
     // ------------------------------------------------------------------ helpers

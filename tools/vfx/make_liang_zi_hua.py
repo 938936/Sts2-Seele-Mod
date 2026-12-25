@@ -9,7 +9,8 @@ Outputs (Selee/images/scenes/vfx/):
     liang_zi_hua_qubit_hollow.png   hollow square quantum cell (drawn locally)
 
 Output (Selee/audio/):
-    liang_zi_hua.wav   1.30s SFX: rising quantize shimmer -> crystalline shield lock at 0.52s
+    liang_zi_hua.wav   0.78s SFX: rising quantize shimmer -> crystalline shield lock at 0.312s
+                       (the original 1.30s / 0.52s timeline shortened to 60%)
 
 The orbital light trails and hex shield are drawn procedurally in C# (Line2D); no ribbon
 texture is used, so the effect stays visually distinct from 「春风化雨」. Everything except the
@@ -39,8 +40,14 @@ CHARGE_SRC = SRC_DIR / "liang_zi_hua_charge_raw.mp3"
 LOCK_SRC = SRC_DIR / "liang_zi_hua_lock_raw.mp3"
 
 SAMPLE_RATE = 44100
-SFX_SECONDS = 1.30
-IMPACT_SECONDS = 0.52
+DURATION_SCALE = 0.60
+SFX_SECONDS = 1.30 * DURATION_SCALE
+IMPACT_SECONDS = 0.52 * DURATION_SCALE
+
+
+def ts(seconds: float) -> float:
+    """Scale an original (full-length) timeline value to the shortened SFX."""
+    return seconds * DURATION_SCALE
 
 
 # --------------------------------------------------------------------------- textures
@@ -140,11 +147,11 @@ def make_sfx() -> None:
     # --- AI layers -----------------------------------------------------------
     charge = decode_mono(CHARGE_SRC)
     # The generated charge peaks around 0.55s; keep 0..0.56s and fade it into the lock.
-    charge_clip = fade_edges(charge[: int(0.56 * SAMPLE_RATE)], 0.02, 0.035)
+    charge_clip = fade_edges(charge[: int(ts(0.56) * SAMPLE_RATE)], ts(0.02), ts(0.035))
     add_at(mix, charge_clip, 0.0, 1.35)
 
     lock = decode_mono(LOCK_SRC)
-    lock_clip = fade_edges(lock[: int(0.84 * SAMPLE_RATE)], 0.004, 0.22)
+    lock_clip = fade_edges(lock[: int(ts(0.84) * SAMPLE_RATE)], ts(0.004), ts(0.22))
     add_at(mix, lock_clip, IMPACT_SECONDS, 1.05)
 
     # --- Local synthesis: rising body under the sparkle ----------------------
@@ -176,35 +183,35 @@ def make_sfx() -> None:
     it = np.arange(imp_n, dtype=np.float32) / SAMPLE_RATE
 
     # 1) Soft sub thump: 120Hz -> 52Hz pitch drop.
-    thump_freq = 52.0 + 68.0 * np.exp(-it / 0.045)
+    thump_freq = 52.0 + 68.0 * np.exp(-it / ts(0.045))
     thump_phase = 2.0 * np.pi * np.cumsum(thump_freq) / SAMPLE_RATE
-    thump = np.sin(thump_phase) * np.exp(-it / 0.085) * 0.30
-    thump[: int(0.003 * SAMPLE_RATE)] *= np.linspace(0.0, 1.0, int(0.003 * SAMPLE_RATE))
+    thump = np.sin(thump_phase) * np.exp(-it / ts(0.085)) * 0.30
+    thump[: int(ts(0.003) * SAMPLE_RATE)] *= np.linspace(0.0, 1.0, int(ts(0.003) * SAMPLE_RATE))
 
     # 2) Crisp digital "lock" tick: 4ms noise click + two short metallic pings.
-    click = rng.standard_normal(int(0.006 * SAMPLE_RATE)).astype(np.float32)
-    click *= np.exp(-np.arange(len(click), dtype=np.float32) / (0.0012 * SAMPLE_RATE)) * 0.26
+    click = rng.standard_normal(int(ts(0.006) * SAMPLE_RATE)).astype(np.float32)
+    click *= np.exp(-np.arange(len(click), dtype=np.float32) / (ts(0.0012) * SAMPLE_RATE)) * 0.26
     ping = (
         np.sin(2.0 * np.pi * 2093.0 * it) * 0.13
         + np.sin(2.0 * np.pi * 3136.0 * it) * 0.08
-    ) * np.exp(-it / 0.035)
-    ping[: int(0.001 * SAMPLE_RATE)] *= np.linspace(0.0, 1.0, int(0.001 * SAMPLE_RATE))
+    ) * np.exp(-it / ts(0.035))
+    ping[: int(ts(0.001) * SAMPLE_RATE)] *= np.linspace(0.0, 1.0, int(ts(0.001) * SAMPLE_RATE))
 
     # 3) Crystalline bell partials (E6, B6, E7, G#7) with staggered decays.
     partials = [
-        (1318.5, 0.150, 0.42),
-        (1975.5, 0.110, 0.34),
-        (2637.0, 0.085, 0.27),
-        (3322.4, 0.050, 0.21),
-        (3951.1, 0.040, 0.16),
-        (5274.0, 0.022, 0.11),
+        (1318.5, ts(0.150), ts(0.42)),
+        (1975.5, ts(0.110), ts(0.34)),
+        (2637.0, ts(0.085), ts(0.27)),
+        (3322.4, ts(0.050), ts(0.21)),
+        (3951.1, ts(0.040), ts(0.16)),
+        (5274.0, ts(0.022), ts(0.11)),
     ]
     bell = np.zeros(imp_n, dtype=np.float32)
     for freq_hz, amp, decay in partials:
         detune = 1.0 + 0.0015 * np.sin(2.0 * np.pi * 5.0 * it + freq_hz)
         wave_f = np.sin(2.0 * np.pi * freq_hz * it * detune + 0.3)
         bell += wave_f * amp * np.exp(-it / decay)
-    attack = int(0.002 * SAMPLE_RATE)
+    attack = int(ts(0.002) * SAMPLE_RATE)
     bell[:attack] *= np.linspace(0.0, 1.0, attack, dtype=np.float32)
 
     # 4) Tiny trailing sparkle pings for the shimmer tail.
@@ -216,10 +223,10 @@ def make_sfx() -> None:
         (0.41, 5274.0, 0.020),
         (0.52, 3136.0, 0.015),
     ):
-        s = int(start * SAMPLE_RATE)
+        s = int(ts(start) * SAMPLE_RATE)
         seg_t = np.arange(imp_n - s, dtype=np.float32) / SAMPLE_RATE
-        seg = np.sin(2.0 * np.pi * freq_hz * seg_t) * np.exp(-seg_t / 0.10) * amp
-        seg[: int(0.002 * SAMPLE_RATE)] *= np.linspace(0.0, 1.0, int(0.002 * SAMPLE_RATE))
+        seg = np.sin(2.0 * np.pi * freq_hz * seg_t) * np.exp(-seg_t / ts(0.10)) * amp
+        seg[: int(ts(0.002) * SAMPLE_RATE)] *= np.linspace(0.0, 1.0, int(ts(0.002) * SAMPLE_RATE))
         sparkle[s:] += seg.astype(np.float32)
 
     add_at(mix, thump.astype(np.float32), IMPACT_SECONDS, 1.0)
@@ -239,7 +246,7 @@ def make_sfx() -> None:
         prev_x = mix[i]
         prev_y = y
     mix = hp_out
-    mix = fade_edges(mix, 0.012, 0.09)
+    mix = fade_edges(mix, ts(0.012), ts(0.09))
     mix = np.tanh(mix * 1.05) / np.tanh(1.05)
     peak = float(np.max(np.abs(mix)))
     mix *= 0.86 / max(peak, 1e-6)

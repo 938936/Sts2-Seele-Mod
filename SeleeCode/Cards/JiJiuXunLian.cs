@@ -3,7 +3,9 @@ using MegaCrit.Sts2.Core.Combat;
 using MegaCrit.Sts2.Core.Combat.History.Entries;
 using Selee.SeleeCode.Extensions;
 using Selee.SeleeCode.Powers;
+using Selee.SeleeCode.Vfx;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.HoverTips;
@@ -29,8 +31,23 @@ public class JiJiuXunLian() : SeleeCard(0, CardType.Skill, CardRarity.Common, Ta
 
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
+        bool firstPlayThisTurn = !HasBeenPlayedThisTurn;
+
+        // Gameplay stays immediate for this zero-cost common card. The 1.16s wrap / protection
+        // performance (1.58s with the first-play healing bloom) is an autonomous room director.
+        // Probe with Cmd.Wait so Instant mode (including solver deployment) skips the presentation.
+        Task waitProbe = Cmd.Wait(0.01f);
+        if (!waitProbe.IsCompleted)
+        {
+            if (LocalContext.IsMe(base.Owner))
+            {
+                JiJiuXunLianPresentation.Create(base.Owner.Creature, firstPlayThisTurn);
+            }
+            await waitProbe;
+        }
+
         await CreatureCmd.GainBlock(base.Owner.Creature, base.DynamicVars.Block, cardPlay);
-        if (!HasBeenPlayedThisTurn)
+        if (firstPlayThisTurn)
         {
             await PowerCmd.Apply<YuHePower>(choiceContext, base.Owner.Creature, DynamicVars["YuHePower"].BaseValue, base.Owner.Creature, this);
         }

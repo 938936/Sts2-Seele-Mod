@@ -301,7 +301,33 @@ if (room == null) return;
 - 出血：湿、闷、带喷溅/滴落感。
 - 生成后检查：开头静音、削波、突兀结尾。
 
-### 8.2 播放
+### 8.2 Meowa 音效噪音检查与平滑化
+
+Meowa `audio sfx-generate` 的结果可能带有明显的高频嘶声、刺耳瞬态或噪声长尾；提示词写了 `no noise` 也不能保证没有。**不要一不满意就重复付费生成**，先保留 raw 素材，用本地 numpy/miniaudio 检查并混音（0 积分）。
+
+- 生成提示词可写 `smooth, warm, clean tonal body, soft transient, minimal high-frequency hiss`，但仍须检查成品。
+- 除听感外，至少检查：时长、峰值及峰值时间、开头/结尾静音、频谱质心、`>6kHz` 能量占比。若质心在 **6–8kHz** 或 `>6kHz` 能量过半，通常已经很刺耳；指标只用于定位，最终以游戏内听感为准。
+- **轻/中度噪音：滤波原始层 + 平滑音调层。** 用 FFT 柔和高通（约 80–140Hz，去隆隆声）与低通（约 3.2–3.8kHz，去嘶声），原始层只保留约 40–60%，再加入连续音高滑音、正弦低频主体或柔和晶体和弦。不要做硬截频，也不要在滤波后单独把原始层重新归一化到旧峰值，否则噪音会再次变大。
+- **重度噪音：不要继续叠正弦遮盖，直接改为本地柔和合成。** 推荐“暖色正弦铺底 + 平滑起音钟琴 + 极轻低通气息”，原始 MP3 仅作节奏参考或完全弃用。
+- 起音做 6–12ms 淡入、尾部做 80–220ms 淡出，可用轻微 `tanh` 软削波；最终母带峰值与 `PlaySfx` 音量都要适当降低。命中音的瞬态应靠近 0s，挥砍音的主要峰值应靠近 `BeforeDamage` 命中帧，不能为追求柔和把节奏拖晚。
+- 输出 16-bit 单声道 PCM WAV，`.import` 设 `compress/mode=0`，重新 import/publish 后实机确认音画同步、无削波、无噪声残留与音频报错。
+
+FFT 柔和滤波示例（完整实现见 `tools/vfx/make_die_jia_da_ji.py` 的 `smooth_band`）：
+
+```python
+spectrum = np.fft.rfft(samples)
+frequency = np.fft.rfftfreq(len(samples), 1.0 / SAMPLE_RATE)
+response = (1.0 - np.exp(-((frequency / high_pass) ** 4))) * np.exp(-((frequency / low_pass) ** 4))
+filtered = np.fft.irfft(spectrum * response, n=len(samples)).astype(np.float32)
+```
+
+参考案例：
+
+- `tools/vfx/make_die_jia_da_ji.py`：滤波原始层 + 音高滑音/低频主体/晶体和弦，解决「叠加打击」噪音感过重。
+- `tools/vfx/make_bai_hua_ling_yu.py`：重度高频噪音时完全改成本地 `soft_pad` / `soft_bell` / `soft_air` 合成。
+- `tools/vfx/make_hai_yong_sheng_xi.py`：低通原始水声 + 本地柔和铺底、钟琴、水泡与带限水花。
+
+### 8.3 播放
 
 使用 BaseLib `AutoModAudio`：
 
@@ -401,6 +427,7 @@ git grep --cached -n -I -E 'sk-[A-Za-z0-9]|api[_-]?key|Bearer[[:space:]]+[A-Za-z
 | 施法后蓝色光圈残留 | 打断动画没有重置 `Fx/Ring` | 用 `fx_reset()` 在所有动画起始帧归零 |
 | 新贴图不生效 | 没跑 Godot import，或 PCK 没重打 | `godot --headless --import` + `dotnet publish -c Debug` |
 | 音效不响 | 路径错/未 import/TestMode | 检查 `ResPath/audio`、`.import`、`TestMode`、`godot.log` |
+| Meowa 音效嘶声/噪音感过重 | 原始素材高频能量与刺耳瞬态过强，或滤波后又归一化放大 | 按 §8.2 检查频谱；轻中度用柔和滤波 + 音调层，重度直接本地柔和合成，降低母带峰值 |
 | 固定时长演出被压成一帧 | Instant 快速模式（CombatSolver `CombatInstantModePatch` 会把 Combat/Commands 内的 `PrefsSave.FastMode` 读成 `Instant`） | 正常现象，不要用场景树计时器绕过；要看演出就把部署速度切回跟随游戏 |
 | 测试模式/求解器报错 | VFX 在无战斗场景创建节点 | 入口判 `TestMode.IsOn` + `NCombatRoom.Instance == null` |
 | 特效和伤害不同步 | 在 `OnPlay` 开头播放 | 用 `BeforeDamage` + `Cmd.Wait` 对齐命中帧 |

@@ -13,7 +13,7 @@ namespace Selee.SeleeCode.Vfx;
 /// Director for 「量子化」: the SFX and <see cref="LiangZiHuaVfx"/> start the moment the card is
 /// played, the caster's ribbons and qubit lattice build for <see cref="ImpactSeconds"/>, then the
 /// crystalline hex shield snaps shut on the same frame the card gains Block and Quantum
-/// Superposition. The whole performance lasts <see cref="TotalSeconds"/> (1.30s); a short tail lets
+/// Superposition. The whole performance lasts <see cref="TotalSeconds"/> (0.78s); a short tail lets
 /// the last particles fade before the node frees itself.
 ///
 /// The director lives on the combat room's VFX container, so an interrupted play (combat ends, the
@@ -28,7 +28,7 @@ public partial class LiangZiHuaPresentation : Node2D
     public const float TotalSeconds = LiangZiHuaVfx.TotalSeconds;
 
     /// <summary>Extra time the director stays alive so the last particles fade naturally.</summary>
-    private const float TailSeconds = 0.18f;
+    private const float TailSeconds = 0.108f;
 
     /// <summary>Safety net: never keep the node (and its audio) alive for longer than this.</summary>
     private const double MaxLifetimeSeconds = 20d;

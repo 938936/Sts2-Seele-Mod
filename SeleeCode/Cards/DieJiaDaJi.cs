@@ -1,7 +1,9 @@
 using BaseLib.Extensions;
 using Selee.SeleeCode.Extensions;
 using Selee.SeleeCode.Powers;
+using Selee.SeleeCode.Vfx;
 using MegaCrit.Sts2.Core.Commands;
+using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Cards;
 using MegaCrit.Sts2.Core.GameActions.Multiplayer;
 using MegaCrit.Sts2.Core.HoverTips;
@@ -24,11 +26,47 @@ public class DieJiaDaJi() : SeleeCard(1, CardType.Attack, CardRarity.Common, Tar
     protected override async Task OnPlay(PlayerChoiceContext choiceContext, CardPlay cardPlay)
     {
         ArgumentNullException.ThrowIfNull(cardPlay.Target, "cardPlay.Target");
-        await DamageCmd.Attack(base.DynamicVars.Damage.BaseValue)
-            .FromCard(this,cardPlay).Targeting(cardPlay.Target)
-            .WithHitFx("vfx/vfx_attack_slash")
-            .Execute(choiceContext);
-        await PowerCmd.Apply<LiangZiDieJiaPower>(choiceContext, base.Owner.Creature, DynamicVars["LiangZiDieJiaPower"].BaseValue, base.Owner.Creature, this);
+        var presentation = LocalContext.IsMe(base.Owner)
+            ? DieJiaDaJiPresentation.Create(base.Owner.Creature, cardPlay.Target)
+            : null;
+
+        try
+        {
+            await DamageCmd.Attack(base.DynamicVars.Damage.BaseValue)
+                .FromCard(this, cardPlay).Targeting(cardPlay.Target)
+                .WithHitFx()
+                .WithHitVfxNode(target =>
+                {
+                    presentation?.BeginStrike(target);
+                    return null;
+                })
+                .BeforeDamage(async () =>
+                {
+                    if (presentation != null)
+                    {
+                        await presentation.WaitStrikeAsync();
+                    }
+                    presentation?.Impact();
+                })
+                .Execute(choiceContext);
+
+            presentation?.BeginSuperposition();
+            if (presentation != null)
+            {
+                await presentation.WaitSuperpositionAsync();
+            }
+            presentation?.ApplySuperposition();
+            await PowerCmd.Apply<LiangZiDieJiaPower>(choiceContext, base.Owner.Creature, DynamicVars["LiangZiDieJiaPower"].BaseValue, base.Owner.Creature, this);
+
+            if (presentation != null)
+            {
+                await presentation.WaitAfterglowAsync();
+            }
+        }
+        finally
+        {
+            presentation?.Complete();
+        }
     }
 
     protected override void OnUpgrade()

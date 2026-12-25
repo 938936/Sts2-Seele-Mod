@@ -248,3 +248,89 @@
 **验证：** 实机存档1 `CONSTRUCT_MENAGERIE_NORMAL`：无共鸣正常速度 1.75s，敌人 60/70/70→36/46/46，能量 12→10，无简并动能；带 2 层简并动能正常速度 2.08s，敌人→12/22/22（24×2），简并动能 2→3，能量 3→1，抓帧可见聚潮环 → 绯红波 → 紫色反扫波 → 共鸣菱形/脉冲环/爱心/星屑 → 「简并动能」飘字；`solver speed instant` 555ms，数值正确、截图无残留；`WATERFALL_GIANT_BOSS` 250→202，波宽/环保持固定尺寸；`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 校验通过（PCK 1005 条目含全部新资源）；`godot.log` 有 `Creating new player for Sfx` 7 次，无本卡缺贴图/音频/Tween/异常。测试报告：`docs/测试报告/暗影洪流特效音效测试_2026-12-24-12-22-30.md`。预算：Updream 实际 40/200；Meowa 实际 12/25。
 
 **方案来源：** 卡图元素拆解（镂空绯红白热镰刀环 + 爱心 + 白热新月波）与「洪流」两段反扫概念；Updream 生成波/环主体，Meowa 生成四段音效，本地派生紫色变体与 flash/heart/spark；多敌共享波/切线与 `WithHitVfxNode`/`BeforeDamage` 时序复用「羽落映花」「暗潮」经验；导演 TCS + `Cmd.Wait` 兜底与 `BackCombatVfxContainer` 分层复用「初醒新芽」「永恒=一瞬」；实机抓帧与日志验证。
+
+---
+
+> 案例：白花领域（2026-12-24）
+
+**用户需求：** 参考卡图（白花田里 Q 版希儿抬起手，紫青色量子球悬在左上方、青白色放射光线铺满天空）和卡牌效果（1 费能力：回合开始时失去 1 点生命并获得 1 点能量，直接增加最大能量），添加音效和特效；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **概念**：「白花田绽放 → 量子球升空 → 领域与能量共鸣」。与「初醒新芽」（脚下一朵蓝白莲花 + 后层丝带光柱）和「凋零，只为盛开」（白花包裹角色）区分：本卡是**铺满地面的白色五瓣花田**（真实花瓣质感 + 金色花心）+ **悬在左上方的紫青玻璃质感量子球** + **扇形放射光线** + 星点领域边界，没有单朵大花与光柱。
+- **素材（Updream 40 / Meowa 8）**：Updream `qwen-image-3.0-pro` 1:1 1K 生成两张纯黑底图：「紫青发光量子球」（20，一次成功，`bai_hua_ling_yu_orb_raw.png`）与「白色五瓣花 + 金心、俯视、无茎叶」（20；首次长提示词 `INTERNAL_ERROR` 未计费，复用节点改短后成功，`bai_hua_ling_yu_flower_raw.png`）。Meowa `audio sfx-generate` 2s 绽放音（4）与 2s 水晶钟 + 暖色能量脉冲（4）。`tools/vfx/make_bai_hua_ling_yu.py` 本地派生（0 积分）：球体亮度转 alpha（阈值下限取 0.075 去掉深蓝底雾）+ 同画布 bloom；白花亮度转 alpha + 反预乘保留白色与金色，得 straight-alpha 本体与同画布冰蓝辉光；从原图裁出单片花瓣时用**多边形遮罩**切掉花心黄点与相邻花瓣；本地 numpy 画 256×64 锥形青白光线；音频用 `miniaudio` 解码输出 PCM WAV——`cast` 取 0–0.88s（峰值 0.479s 正好蓄势到 0.82s 命中），`bless` 从 0.36s 起裁掉慢起音并在 t=0 叠加本地合成的 E6/B6/E7/G#7 水晶钟、水滴泛音与 98→220Hz 上升脉冲（峰值 0.009s），命中帧才立刻响。
+- **结构**：`BaiHuaLingYuPresentation : Node2D` 导演挂 `CombatVfxContainer`（TCS + `Cmd.Wait` + `finally Abort()` + 20s 自毁兜底）；`BaiHuaLingYuVfx : Node2D` 统一时间轴。后层 `BackCombatVfxContainer`：大柔光晕、地面冷光、14 朵偏冷远景白花、10 条长放射光线；前层：地面青色柔光、4 条椭圆 `Line2D` 领域环（开场青白环、命中时暖金能量环 + 青色外扩波 + 淡紫内环）、20 个继承领域环位置的旋转星点、14 朵前景白花、12 条短光线、量子球（body + 同布局 bloom + soft_glow 柔光 + 命中白闪）、14 颗从球体炸开的星屑、12 颗金/青/紫能量光球、18 片白花瓣、18 个环境闪烁星。
+- **花田布局**：花朵参数用固定坐标表（不用随机），0.04–0.70s 全部开完；`scale` 0.08→1 + 旋转归位模拟开放，Y 轴压扁 0.84 做地面透视；后层色偏冷、alpha 0.86，前层更亮、alpha 1.0。**前景花丛避开脚底正下方 x∈[-110,110] 且 y>0 的区域**，不遮挡血条（前层中央两朵放在 x=±116、y=14）。
+- **量子球与光线**：`OrbOffset=(-136,-308)`（相对脚底），从手边 `HandOffset=(-64,-152)` 经 `EaseOutCubic(t/0.72)` 升到悬停位并上下呼吸；光线用 `Centered=false` 的 `Ray` 精灵以球心为原点旋转，`_Process` 里把位置同步到球当前坐标（升空过程中光线跟着球走），成长/命中 surge/后续回落分别驱动 `Scale.x` 与 alpha。量子球贴图 872×717 中球体只占约 56%，所以 `OrbWidth=300` 对应可见球径约 170px。
+- **时序**：`BloomSeconds=0.82`、`TotalSeconds=2.30`、`FadeStart=1.70`、`FadeSeconds=0.56`、导演 `TailSeconds=0.38`。卡牌 `OnPlay`：`WaitBloomAsync()` → `Impact()`（播祝福音 + 球爆闪/三环/星屑/能量光球）→ `PowerCmd.Apply<BaiHuaLingYuPower>` → `WaitFinishAsync()`；`finally { Abort(); }`。
+- **调参**：首版命中帧球体变成纯白团且之后仍偏白，把命中缩放 0.26→0.18、bloom alpha 0.74+0.26→0.66+0.20、柔光 0.30+0.38→0.28+0.30、白闪 540px×0.88→1.08 倍×0.72，并把球略向左上移 18/12px 避开角色头部与绿色飘字；复测命中帧仍亮但保留紫色球心。
+
+**踩过的坑：**
+
+1. 白花原图裁单片花瓣时，矩形裁切会把金色花心和邻瓣一起带进来（花瓣底部出现黄点）；改用 PIL 多边形遮罩沿目标花瓣轮廓切出，再乘到 alpha 上。
+2. 量子球原图背景是深蓝而非纯黑，`smoothstep(0.035,…)` 会保留一圈可见的梯形底雾；阈值下限提到 0.075 后干净。
+3. 能力牌飘字/悬停提示会挡画面：POST 出牌前用 `SetCursorPos` 把鼠标移到窗口右下角，抓到的帧里不再有半透明能力提示框；测试环境中 `solver panel hide` 后右上角仍有一个第三方「结算伤害」小窗，与本卡 VFX 无关。
+4. 出牌 POST 的 t=0 含卡牌飞行（约 0.55–0.6s），所以抓帧里的命中约在 POST+1.6–1.75s，而演出内时钟仍是 0.82s；验证回合开始效果用 `act end_turn` 后读第 2 回合状态：HP 56→55、能量 4/4。
+5. 日志中 `ObjectDisposedException: Godot.FontVariation` 仍来自第三方 `IntentGraph2` 切战斗重绘；另外 Agent 读取能力 `description` 时报 `Localization formatting error ... "Amount"`（能力 `smartDescription` 正常显示，游戏内 tooltip 正常），与本卡 VFX/音效无关。
+
+**验证：** 实机存档1 `CONSTRUCT_MENAGERIE_NORMAL`：正常速度最终版抓帧 17 帧（约 5 FPS，2562×1440），覆盖卡牌飞行 → 球升空 + 白花初开 → 花田全开 + 光线 → 命中帧白闪/青金紫三重环/绿字「白花领域」 → 紫青球保持 → 淡出 → 2.95s 无残留；HTTP 2.85s，能量 3→2、能量上限 3→4、获得 1 层白花领域；第 2 回合 HP 56→55、能量 4/4。`solver speed instant` 572ms 完成，能量 12→11、能力到账、截图无残留。`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 校验通过，PCK 1024 条目含 6 张新 PNG、2 条 PCM WAV 与 3 个新 VFX 脚本；`godot.log` 有 `Creating new player for Sfx (Count: 2)`，无本卡缺贴图/音频/Tween/异常。测试报告：`docs/测试报告/白花领域特效音效测试_2026-12-24-22-32-13.md`。预算：Updream 实际 40/200（610→570）；Meowa 实际 8/25（256→248）。
+
+**方案来源：** 卡图元素拆解（白花田 + 紫青量子球 + 青白放射光线）；Updream 生成球与白花主体、Meowa 生成两段音效、脚本本地派生与合成；导演自时钟/`BackCombatVfxContainer` 分层/`Cmd.Wait` + `Abort` 复用「初醒新芽」「暗影洪流」经验；实机抓帧与日志验证。
+
+**修订（2026-12-24，音效柔和化）：** 首版直接裁切 Meowa 原始素材，实测 `cast` 频谱质心 8208 Hz、>6 kHz 能量 96.6%，`bless` 为 6179 Hz / 54.0%，听感噪声过大。改为在 `make_bai_hua_ling_yu.py` 内**纯本地合成**（0 积分，不再使用原始 MP3）：`soft_pad` 双声部失谐 0.12% 正弦铺底、`soft_bell` 平滑起音 + 极弱快速衰减二/三次泛音的柔和钟琴、`soft_air` 经 FFT 在截止频率以上三阶滚降的极轻气息层（140 Hz 以下去隆隆）；cast 为 E3/E4/B4 铺底 + E5→G#5→B5→E6 上行琶音（1.08s，峰值 0.62），bless 为 110→156 Hz 能量 Bloom + E4/B4 铺底 + 错开 0–36ms 的 E5/B5/E6/G#6 钟琴和弦 + 3 颗轻闪光音（1.28s，峰值 0.60）。同时把 `SeleeAudio` 音量再降 2 dB / 1.5 dB。新指标：cast 质心 979 Hz、>6 kHz 0.01%；bless 质心 751 Hz、>6 kHz 0.00%。经验：AI SFX 若质心在 6–8 kHz 且 >6 kHz 能量过半，靠叠加正弦只会更刺耳，应直接改用“暖色正弦铺底 + 平滑起音钟琴 + 极轻低通气息”的本地合成并降低峰值/播放音量。复测：`dotnet publish -c Debug` 通过、实机正常速度出牌 3.11s、能量 3→2 并正确施加能力，日志 `Creating new player for Sfx (Count: 1/2)`、无本卡异常；报告 `docs/测试报告/白花领域特效音效测试_2026-12-24-22-32-13.md` 第五节。追加预算 Updream 0 / Meowa 0。
+
+---
+
+> 海涌生息（2026-12-25）
+
+**用户需求：** 参考卡图（希儿站在发光浅海的涟漪中、抬手引出一股青色水流汇入右上方青色圆形星环印记）与卡牌效果（获得 20/25 层星环能级、抽 2/3 张牌）为「海涌生息」添加音效和特效；Updream 预算 200、Meowa 预算 25。
+
+**实现方案：**
+
+- **概念：** 潮起 → 引潮入环 → 星环共鸣 → 潮光回流。`BloomSeconds=0.86`、`TotalSeconds=2.36`、`FadeStart=1.84`、`Tail=0.46`。0–0.86s：脚下椭圆潮池涟漪扩散 + 左后方新月浪涌起 + 手边水流沿 S 形曲线汇入右上星环并托起星环 + 气泡/星屑；0.86s `Impact()`：星环爆闪、双脉冲环、14 条放射光线、水泡/星屑爆散、地面大涟漪、5 颗星环能级光球螺旋汇入胸口，同帧 `PowerCmd.Apply`；随后 `StartDraw(抽牌数)`：播放水滴铃音效并按 `DynamicVars.Cards.BaseValue` 发 2/3 颗潮光，从星环越过头顶落回手边，同帧 `CardPileCmd.Draw`；`finally Abort()` + 20s 自毁兜底。
+- **素材：** Updream 实际 65/200：`qwen-image-3.0-pro` 1:1 1K **上传卡图作参考图**生成青色星环 + 白银星徽（25 积分，带参考图比纯文生图多 5 积分）、16:9 1K 新月浪（20）、16:9 1K 水流（20）；Meowa 实际 12/25：三条 2s `audio sfx-generate`（cast/impact/draw 各 4）。`tools/vfx/make_hai_yong_sheng_xi.py` 本地派生 6 张加色 body/bloom（亮度转 alpha、同画布高斯）、本地 numpy/PIL 光线与水泡、音频低通原始层 + 本地合成柔和铺底/钟琴/水泡/带限水花（输出 16-bit 单声道 PCM；质心 1.2–2.0kHz，>6kHz≈0%）。
+- **水流贴图几何解算：** 贴图 988×584 的水流两端点 `(StartU,StartV)/(EndU,EndV)` 由 make 脚本量出并在 C# 常量化。`streamRoot` 放在 `handLocal`，`Rotation = dstSpan.Angle() - srcSpan.Angle()`，`Scale = dstSpan.Length()/srcSpan.Length()`，子 Sprite `Centered=false, Position=-(Start*tex)*scale`，于是贴图对角线首尾正好落在抬手与星环中心；`RegionEnabled=true` + 每帧改 `RegionRect.Width = texW * Lerp(StartU,1,grow)` 实现从手边「长」到星环；前导水珠与两对流光沿脚本打印的中心线（`StreamYAt(x)` 分段线性）移动。星环本体同样先沿手→环插值 + 旋转升起，再在右上方悬停旋转呼吸。
+- **抽牌数量：** `HaiYongShengXi.cs` 的 `OnPlay` 先 `WaitBloomAsync` → `Impact` → `PowerCmd.Apply` → `StartDraw((int)DynamicVars.Cards.BaseValue)` → `CardPileCmd.Draw` → `WaitFinishAsync`；`StartDraw` 幂等，pre-build 3 颗潮光按 `_drawCount` 显隐，普通 2 颗 / 升级 3 颗；导演也记录 `_impacted/_drawStarted`，若 Instant 在 `_Ready` 前结算则 `_Ready` 补触发。未改数值和 `SolverCompat` 配方。
+- **音效：** `SeleeAudio.PlayHaiYongShengXiCast/Impact/Draw` 返回 `AudioStreamPlayer?`（不是 `void`），`Abort/Finish` 时逐个 `StopSfx`；音量 -4.5/-1.5/-4.0 dB，pitchVariation 0.025。
+
+**踩过的坑：**
+
+1. **加色亮背景会吞掉加色焦点。** 初版新月浪宽 720px、`EaseOutCubic` 0.72s 就冲满、本体 alpha 0.74，0.5s 后 Additive 叠在深色场景直接饱和成白青色，把同样 Additive 的星环/水流完全「洗白」看不见。改为宽 460px、中心左移 76px、`SmoothStep` 0.74s 缓涨、本体 alpha `0.46+0.24·impactPulse`，星环外移 `RingOffset=(280,-366)` 并放大到 290px；规律：Additive 焦点周围必须保留深色底，背景加色层不能在同一区域过曝。
+2. **回流潮光不要和去程水流同路。** 初版潮光沿手→环对角线返回，与水流自身两对循环流光叠在一起，看起来只是水流变亮。改为从星环向上飞出、越过希儿头顶的大弧线再落到手边，配色换成淡青/暖金/海沫绿并加大光晕、水珠核心与拖尾星屑。
+3. **`PrintWindow` 抓帧比 `ImageGrab` 稳：** 本机全屏 `ImageGrab` 在窗口未真正置前时抓到的是浏览器（即使调用了 `win_control.activate`）；`PrintWindow(PW_RENDERFULLCONTENT)` + 光标移到右下角无提示区，2562×1440 约 5 FPS，足够看清 2.4s 演出。
+4. Instant 下 `Cmd.Wait` 全部 0ms 返回，`WaitFinishAsync` 的 `Task.WhenAny(_finished, Cmd.Wait(剩余+0.08))` 立即结束，`finally Abort` 停三条音效并释放前后层；实测 367ms 完成、截图无残留。
+
+**验证：** 存档1 `CONSTRUCT_MENAGERIE_NORMAL` 正常速度 `PrintWindow` 抓帧 16 帧：见星环升起/水流汇入 → 共鸣帧爆闪/双环/飘字/大涟漪 → 潮光回飞 → 淡出无残留；未升级能量 3→2、星环能级 0→20、手牌 6→7、敌人不变，HTTP 2.545s；升级版能量 3→2、星环能级 0→25、手牌 6→8，HTTP 2.584s；`solver speed instant` 367ms，能量 12→11、+20 星环能级、抽 2，+0.77s 截图仅原版施法与飘字；`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 退出 0、校验通过、PCK 1049 条目含全部新素材与脚本；`godot.log` `Creating new player for Sfx (Count: 1/2/3)`，无本卡缺贴图/音频/Tween/异常。测试报告见 `docs/测试报告/海涌生息特效音效测试_2026-12-25-10-10-21.md`。预算：Updream 实际 65/200（570→505）；Meowa 实际 12/25（258→246）。
+
+**方案来源：** 卡图与卡牌效果（用户提示）；Updream `qwen-image-3.0-pro` 生成焦点素材，Meowa `audio sfx-generate` 提供底层水声，本地 numpy/PIL 派生与合成；沿用「白花领域 / 初醒新芽 / 安影洪流」的导演 TCS + `Cmd.Wait` + `Abort`、`BackCombatVfxContainer` 分层、`RegionRect` 生长（参考「化虚为实」光束）以及实机抓帧/日志验证流程。
+
+**修订（2026-12-25，打出即生效 + 特效 1.5s）：** 用户要求把卡牌效果改为打出时立即生效、特效缩短到 1.5s。① `OnPlay` 不再等待 bloom / finish，也不再 `finally Abort`：先 `Task waitProbe = Cmd.Wait(0.01f)`，若 `!waitProbe.IsCompleted` 则立即创建 `HaiYongShengXiPresentation.Create(owner.Creature, drawCount)` 并 `await waitProbe`（约 10ms），随后立刻 `PowerCmd.Apply` + `CardPileCmd.Draw`；② 导演改成自主时间轴（t=0 播 cast；0.58s 同帧触发 `Vfx.Impact()`+`Vfx.StartDraw` 与 impact/draw 音效；1.50s 视觉淡完，静默尾 0.66s 后自毁；`_ExitTree` 停全部音效）；③ VFX 压缩：`Bloom 0.86→0.58`、`Total 2.36→1.50`、`FadeStart 1.84→1.08`、`Fade 0.52→0.42`，水流/星环/新月浪生长 0.48/0.42/0.50s，潮光 0.50s、间隔 0.07s、拖尾 0.10/0.20。**踩坑：** 在模组程序集里直接读 `SaveManager.Instance.PrefsSave.FastMode == FastModeType.Instant` 在 `solver speed instant` 下不生效——CombatSolver 的 `CombatInstantModePatch` 只改游戏本体计时类型里对 getter 的调用，不会改模组调用点；改用上面的 `Cmd.Wait(0.01f)` 返回 Task 是否同步完成来探测瞬间模式（游戏内 `Cmd.Wait` 走已改写 getter），瞬间模式不建导演，正常/快速模式只多等约 10ms，也顺带覆盖非交互测试和战斗即将结束。**复测：** 未升级 POST 0.579s 返回（原 2.545s）且状态已是能量 3→2、星环能级 0→20、手牌 6→7，抓帧见演出从约 +0.3s 持续到 +1.8s（1.5s）→ +2.12s 无残留；升级版 act 589ms 返回、+25、手牌 6→8；Instant 350ms、无任何新 VFX，+0.64s 截图仅原版施法与飘字；`dotnet build` 0 警告 0 错误、publish 退出 0、PCK 1049 条目；日志 `Creating new player for Sfx (1/2/3)`，无本卡异常。测试报告同文件追加「六、修订」段。预算追加 0 / 0。
+
+---
+
+> 叠加打击（2026-12-25，Meowa 音效平滑化）
+
+**用户需求：** 初版「叠加打击」使用 Meowa 挥砍/命中素材后噪音感过重，需要更流畅，且不改变特效与结算时序。
+
+**实现方案：** 在 `tools/vfx/make_die_jia_da_ji.py` 中保留 raw 素材并本地重做混音（0 积分）：`smooth_band` 用 FFT 四次方响应做柔和高通/低通，挥砍采用滤波原始层 + 连续音高滑音，命中采用滤波原始层 + 正弦低频主体 + D 大调晶体和弦，叠层铃音降低音高并延长交叠。起音 6–12ms、尾部 80–220ms 淡出，轻微 `tanh` 软削波，母带峰值分别降至 0.72/0.74/0.58；不再把滤波后的原始层单独归一化到旧峰值。挥砍峰值对齐到 0.185s（命中帧 0.18s），三段输出 16-bit 单声道 PCM，6kHz 以上能量接近 0%。通用排查与“轻中度滤波混音 / 重度本地合成”规则已写入 `.opencode/skills/mei-shu-te-xiao-yin-xiao/SKILL.md` §8.2。
+
+**验证：** 重新 Godot import 与 `dotnet publish -c Debug` 成功，PCK 1067 条目；实机普通速度出牌约 1.07s，敌人 23→14、量子叠加 3→5，BaseLib 正常创建 SFX 播放器，无本卡音频/Tween/演出异常。报告：`docs/测试报告/叠加打击特效音效测试_2026-12-25-11-32-51.md` 第四节。
+
+**方案来源：** 用户反馈、raw/final WAV 的峰值与 FFT 频段对比，以及本文「白花领域（音效柔和化）」的本地合成经验。
+
+---
+
+> 点水惊涟（2026-12-25）
+
+**用户需求：** 参考卡图（希儿浮在青蓝水面、透明气泡与蓝色蝴蝶）和效果（获得 2 层量子叠加、抽 2/3 张牌、消耗），添加音效和特效；预算 Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **素材（Updream 20 / Meowa 6）**：Updream `qwen-image-3.0-pro` 1:1 1K 生成纯黑底青紫水花冠 + 椭圆涟漪（20 积分）；`tools/vfx/make_dian_shui_jing_lian.py` 亮度转 alpha、裁边并派生同布局 bloom，本地 numpy/PIL 画尖顶水滴与透明气泡。Meowa 生成 1s 水滴（2）与 2s 涟漪铃音（4），本地低通原始层、延迟水滴瞬态到 0.256s 对齐 0.28s 落水帧，并叠加水泡、暖色铺底与三枚回游水铃，输出 0.55s/1.36s PCM WAV。
+- **演出结构**：`DianShuiJingLianPresentation : Node2D` 是自主导演；`DianShuiJingLianVfx` 在 `_Process` 中驱动统一时间轴。0–0.28s 单滴从右手加速落水；0.28s AI 水花冠展开，青/紫双色椭圆涟漪、前景下半弧、气泡和两只惊起蝴蝶同时出现，两枚青/紫量子光点沿曲线回到胸口；0.60s 按抽牌数发射 2/3 枚带渐变拖尾的水光，分别沿左/右/中三条贝塞尔曲线回到手边；1.08–1.42s 整体淡出。水花、地面光与完整涟漪挂 `BackCombatVfxContainer`，水滴、蝴蝶、量子点、回游光和前景半弧挂前层；尺寸固定，Hitbox 只用于脚底锚点。
+- **结算不等待演出**：复用「海涌生息」修订版的 `Cmd.Wait(0.01f)` 同步完成探测。普通/快速模式只等待约 10ms 后立刻 `PowerCmd.Apply` + `CardPileCmd.Draw`，导演自行在 0.28s 播涟漪音、0.60s 启动回游并在 1.42s+0.42s 尾音后自毁；Instant（含求解器 Instant 部署）不创建导演。房间消失时 `_ExitTree` 停两段音效并释放后层。
+- **抓帧环境坑**：本机 `PrintWindow` 首次只得到基准帧后，Windows 进入锁屏；`ImageGrab` 虽以约 9 FPS 连续输出，但内容全是锁屏，不能据此判定 VFX 缺失或通过。测试报告必须把这种环境限制与游戏内异常分开，不用状态数值正确替代视觉验收。
+
+**验证：** 普通版两次量子叠加 3→5→7，第二次手牌 8→9；升级版量子叠加 3→5、手牌 6→8；Instant 约 560ms，量子叠加 5→7、手牌 9→10。`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 校验通过，PCK 1081 条目含 4 张新贴图、2 个 WAV 与新脚本；`godot.log` 有两个 `Creating new player for Sfx`，无本卡缺资源/Tween/异常；编码检查 361 文件通过。视觉抓帧因 Windows 锁屏未完整验收，详见 `docs/测试报告/点水惊涟特效音效测试_2026-12-25-12-35-16.md`。预算：Updream 20/200（485→465）；Meowa 6/25（240→234）。
+
+**方案来源：** 卡图元素拆解；Updream/Meowa 焦点素材 + 本地派生/混音；「海涌生息」的即时结算探测与自主导演、`BackCombatVfxContainer` 分层、「幻蝶涟漪」蝴蝶与回游曲线、既有实机状态/日志验证流程。

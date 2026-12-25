@@ -49,6 +49,18 @@ internal static class SeleeAudio
     private const string AnYingHongLiuSlashFile = "an_ying_hong_liu_slash.wav";
     private const string AnYingHongLiuImpactFile = "an_ying_hong_liu_impact.wav";
     private const string AnYingHongLiuResonanceFile = "an_ying_hong_liu_resonance.wav";
+    private const string BaiHuaLingYuCastFile = "bai_hua_ling_yu_cast.wav";
+    private const string BaiHuaLingYuBlessFile = "bai_hua_ling_yu_bless.wav";
+    private const string HaiYongShengXiCastFile = "hai_yong_sheng_xi_cast.wav";
+    private const string HaiYongShengXiImpactFile = "hai_yong_sheng_xi_impact.wav";
+    private const string HaiYongShengXiDrawFile = "hai_yong_sheng_xi_draw.wav";
+    private const string DieJiaDaJiSlashFile = "die_jia_da_ji_slash.wav";
+    private const string DieJiaDaJiImpactFile = "die_jia_da_ji_impact.wav";
+    private const string DieJiaDaJiStackFile = "die_jia_da_ji_stack.wav";
+    private const string DianShuiJingLianCastFile = "dian_shui_jing_lian_cast.wav";
+    private const string DianShuiJingLianRippleFile = "dian_shui_jing_lian_ripple.wav";
+    private const string JiJiuXunLianWrapFile = "ji_jiu_xun_lian_wrap.wav";
+    private const string JiJiuXunLianHealFile = "ji_jiu_xun_lian_heal.wav";
 
     public static void PlaySweep()
     {
@@ -184,13 +196,14 @@ internal static class SeleeAudio
 
     /// <summary>
     /// Rising quantize shimmer and crystalline shield lock of 「量子化」, played the moment the card
-    /// starts. The returned player lets the card cut it if the play is interrupted before the run
-    /// finishes. Null outside a live (non-test) combat.
+    /// starts. Volume is 30% lower than the original mix (-1.5 dB -> -4.6 dB). The returned player
+    /// lets the card cut it if the play is interrupted before the run finishes. Null outside a live
+    /// (non-test) combat.
     /// </summary>
     public static AudioStreamPlayer? PlayLiangZiHua()
     {
         if (TestMode.IsOn) return null;
-        return Audio.PlaySfx(LiangZiHuaFile, volume: -1.5f, pitchVariation: 0.03f);
+        return Audio.PlaySfx(LiangZiHuaFile, volume: -4.6f, pitchVariation: 0.03f);
     }
 
     /// <summary>
@@ -389,6 +402,109 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return null;
         return Audio.PlaySfx(AnYingHongLiuResonanceFile, volume: -1.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Soft flower-field bloom of 「白花领域」 (warm pad, gentle rising chimes and a faint
+    /// low-passed air bed), played the moment the card is played. The returned player lets the
+    /// card cut it if the play is interrupted before the orb lands. Null outside a live
+    /// (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayBaiHuaLingYuCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(BaiHuaLingYuCastFile, volume: -4f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Soft crystal-bell chord and warm energy bloom of 「白花领域」, played on the impact frame
+    /// when the orb flashes and 白花领域 is applied. The returned player lets the director cut it
+    /// on an interrupted play. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayBaiHuaLingYuBless()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(BaiHuaLingYuBlessFile, volume: -3f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Rising-tide swell of 「海涌生息」 (soft wave bed, bubbles and ascending bells), played the
+    /// moment the card is played. The returned player lets the card cut it if the play is
+    /// interrupted before the star-ring chimes. Null outside a live (non-test) combat.
+    /// </summary>
+    public static AudioStreamPlayer? PlayHaiYongShengXiCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(HaiYongShengXiCastFile, volume: -4.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Star-ring crystal chord and water burst of 「海涌生息」, played on the impact frame.</summary>
+    public static AudioStreamPlayer? PlayHaiYongShengXiImpact()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(HaiYongShengXiImpactFile, volume: -1.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Water-droplet chimes of 「海涌生息」, played as the tide-light comets bring the drawn cards back.</summary>
+    public static AudioStreamPlayer? PlayHaiYongShengXiDraw()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(HaiYongShengXiDrawFile, volume: -4f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Cyan crescent swing of 「叠加打击」, cropped so its peak reaches the hit frame.</summary>
+    public static AudioStreamPlayer? PlayDieJiaDaJiSlash()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(DieJiaDaJiSlashFile, volume: -1.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Crystal cross-star impact of 「叠加打击」, played on the damage frame.</summary>
+    public static void PlayDieJiaDaJiImpact()
+    {
+        if (TestMode.IsOn) return;
+        Audio.PlaySfx(DieJiaDaJiImpactFile, volume: -1f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Two ascending quantum-lock chimes, played as the card grants 2 量子叠加.</summary>
+    public static AudioStreamPlayer? PlayDieJiaDaJiStack()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(DieJiaDaJiStackFile, volume: -2f, pitchVariation: 0.02f);
+    }
+
+    /// <summary>
+    /// Falling shimmer and water-drop tap of 「点水惊涟」. The drop transient lands at about
+    /// 0.26s, aligned with the animated droplet reaching the pond. Null in test mode.
+    /// </summary>
+    public static AudioStreamPlayer? PlayDianShuiJingLianCast()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(DianShuiJingLianCastFile, volume: -2.5f, pitchVariation: 0.02f);
+    }
+
+    /// <summary>Soft cyan-violet ripple and crystalline card-return chimes of 「点水惊涟」.</summary>
+    public static AudioStreamPlayer? PlayDianShuiJingLianRipple()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(DianShuiJingLianRippleFile, volume: -2f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Soft linen pulls of 「急救训练」, with the protection-lock tone landing at about 0.50s.
+    /// The returned player is stopped with the autonomous director when its room goes away.
+    /// </summary>
+    public static AudioStreamPlayer? PlayJiJiuXunLianWrap()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(JiJiuXunLianWrapFile, volume: -2.5f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>Warm restorative chord of 「急救训练」, played only on the first play each turn.</summary>
+    public static AudioStreamPlayer? PlayJiJiuXunLianHeal()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(JiJiuXunLianHealFile, volume: -2f, pitchVariation: 0.025f);
     }
 
     /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>
