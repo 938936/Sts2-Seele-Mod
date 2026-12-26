@@ -10,6 +10,7 @@
 3. **补丁清单**（全部作用于非嵌套类，私有嵌套类方法 Harmony DMD 无法包装）：
    - 前缀 `VanillaRootGate.ValidateVanillaOnly` → Selee 感知门禁（放行 sts2/Selee/BaseLib，其余模组仍按原语义抛错）；
    - 前缀 `VanillaRootGate.CheckModelType`（CombatSolver 1.1.1+，反射可选）→ 同一放行判定；1.1.1 起 `PreRegisterPoolsAndTokens` 的 `RegisterPool` 直接调用它校验可用卡池，只补 `ValidateVanillaOnly` 会抛 `Unsupported gameplay card_pool extension`（见 `docs/开发经验/求解器适配/求解器门禁拆出CheckModelType内部方法-只补ValidateVanillaOnly失效-PreRegisterPoolsAndTokens卡池校验.md`）；
+   - 前缀 `SolverDisplayNames.CaptureCanonicalTitle`（CombatSolver 1.1.1+，反射可选）→ 把 Selee 卡写入求解器规范显示名表，避免路线只显示英文 Entry（见 `docs/求解器适配记录.md` §4.22）；
    - ~~前缀 `InCombatRustKernelEligibility.AssessHostEligibility` → 希儿战斗强制走 C# HotKernel~~（CombatSolver 1.1.0 移除了 Rust 内核，该补丁已删除）；
    - 后缀 `HotRootBuilder.BuildFromLive` → 修复每回合根：给希儿的 def 写入 HookMask/元数据（init-only 属性通过 `<X>k__BackingField` 反射赋值）、预注册卡牌配方引用但未上场的能力 def（追加数组+回写 `PowerDefIdByEntry` 字典）、重建遗物钩子分桶与 ActiveHookMask；
    - 前缀 `HotCombatEngine.ExecuteCardEffects` → 按 def.Entry 分发希儿卡牌配方（替代空字节码）；

@@ -2703,6 +2703,15 @@ internal static class Program
             }
             Record($"[TC14 pool gate] foreign type threw={foreignThrew} (expected True)");
             Check(foreignThrew, "TC14 foreign mod type still rejected by CheckModelType");
+
+            MethodInfo? captureTitle = typeof(CombatSolver.SolverDisplayNames).GetMethod(
+                "CaptureCanonicalTitle",
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static);
+            Patches? titlePatches = captureTitle == null ? null : Harmony.GetPatchInfo(captureTitle);
+            int titlePrefixes = titlePatches?.Prefixes.Count(p => p.owner == "Selee.SolverCompat.OfflineTest") ?? 0;
+            Record($"[TC15 card title] CaptureCanonicalTitle found={captureTitle != null} compatPrefixes={titlePrefixes} (expected 1)");
+            Check(captureTitle != null && titlePrefixes == 1,
+                "TC15 SolverDisplayNames.CaptureCanonicalTitle is patched to include Selee card titles");
         }
         catch (Exception ex)
         {

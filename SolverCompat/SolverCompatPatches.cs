@@ -216,6 +216,22 @@ internal static class SolverCompatPatches
             harmony.Patch(initialFlags, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(InitialCardFlagsPostfix)));
         else
             MainFile.Logger.Warn("[Selee/SolverCompat] 未找到 HotCombatEngine.GetInitialCardFlags(HotCardDef)，模拟内生成的希儿 X 费卡会丢掉 CostsX 标记（状态键不一致 + 按 0 费结算）。");
+
+        // 16 (CombatSolver 1.1.1+, commit 9df8983c). SolverDisplayNames.CaptureCanonicalTitle skips
+        //     every card whose assembly is not sts2.dll, so Selee cards never enter the canonical
+        //     title dictionary. SolverDisplayNames.Card(...) then falls back to the raw entry id
+        //     (e.g. SELEE-KAI_QI_MEN_FEI) and the overlay route shows English ids instead of the
+        //     localized Chinese titles. Optional via reflection so older 1.1.0 builds still work.
+        MethodInfo? captureCanonicalTitle = typeof(SolverDisplayNames).GetMethod(
+            "CaptureCanonicalTitle",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            binder: null,
+            new[] { typeof(Dictionary<string, SolverDisplayNames.CardTitle>), typeof(CardModel) },
+            modifiers: null);
+        if (captureCanonicalTitle != null)
+            harmony.Patch(captureCanonicalTitle, prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(CaptureCanonicalTitlePrefix)));
+        else
+            MainFile.Logger.Info("[Selee/SolverCompat] CombatSolver has no SolverDisplayNames.CaptureCanonicalTitle; card title patch skipped.");
     }
 
     /// <summary>
@@ -283,6 +299,24 @@ internal static class SolverCompatPatches
     /// </summary>
     private static void InitialCardFlagsPostfix(HotCardDef def, ref HotCardFlags __result)
         => SeleeSim.ApplyEntryCardFlags(def, ref __result);
+
+    /// <summary>
+    /// Adds Selee cards to the solver's canonical display-name table before the original method
+    /// rejects them for coming from a non-vanilla assembly. The solver calls this both from the
+    /// idle warmup and from <c>CanonicalCardNames</c> / <c>LocalizedCardTitle</c>, so every route
+    /// and overlay label resolves the localized title + upgrade suffix through the normal
+    /// <c>CardTitle</c> formatter.
+    /// </summary>
+    private static bool CaptureCanonicalTitlePrefix(
+        Dictionary<string, SolverDisplayNames.CardTitle> names,
+        CardModel card)
+    {
+        if (card.GetType().Assembly != typeof(MainFile).Assembly)
+            return true; // vanilla / other mods: keep the solver's original filtering
+
+        names.TryAdd(card.Id.Entry, new SolverDisplayNames.CardTitle(card.Title, card.MaxUpgradeLevel));
+        return false;
+    }
 
     private static readonly string[] VanillaKeywordTokens =
     [

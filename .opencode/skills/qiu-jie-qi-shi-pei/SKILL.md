@@ -27,6 +27,7 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 4. **对原版行为零改动**：所有配方按 Entry 查找，未命中即放行原实现；补丁只拦截本mod内容。
 5. **高精度适配**：任何卡牌/能力/遗物/药水都优先参照原版等价卡牌的实现方式建模（本地化检索 → 原版卡 → 求解器同款原语），**不能因为"没时间/没要求"就停留在近似**。只有在确认不存在原版等价物、且无法用现有原语精确表达时，才允许使用近似，并在 `SeleeCardRecipes.cs` 头部注释与 `docs/求解器适配记录.md` §6 显式记录（近似必须低估价值，不得高估）。
 6. **引用官方文档前先验证版本**：求解器 `docs/third-party/` 描述的是旧架构（46 张 `XxxMirrors.Registry`），v1.0.x 已删除，**不要按旧文档写注册代码**。
+7. **不依赖/不调用其它第三方 mod；第三方兼容问题只诊断不修复**：`Selee.SolverCompat` 只允许依赖 Selee、BaseLib、sts2 与 CombatSolver，**不得引用、反射调用、探测或依赖其它第三方 mod**（包括 Loadout 等工具/作弊/内容 mod）的成员，也不得为其编写兼容补丁。若问题根因是其它第三方 mod 的改动或兼容性问题（例如 Loadout tilde-key `infinite_energy` 让实机能量恒为 999），默认**只展示根因分析与证据**（指出具体第三方 mod/开关/日志字段），**不修改代码、不增加适配**；由用户关闭/移除该第三方 mod 或另行处理。
 
 ## 前置认知：求解器架构与适配边界
 
@@ -116,19 +117,20 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 | `SolverCompat/SolverCompatInit.cs` | `[ModInitializer]` 入口：依赖都在时调用 `CompatEntry.Install()` |
 | `SolverCompat/CompatEntry.cs` | 入口：`VerifySeams` 自检、注册配方、安装补丁、安装/禁用日志 |
 | `SolverCompat/SolverCompatGate.cs` | Selee 感知门禁（替换 `VanillaRootGate.ValidateVanillaOnly`，并以 `IsAllowedModelType` 供 `CheckModelType` 补丁复用）；`HasSeleeContent` 供 Rust 资格补丁用（`SeleeAssembly = typeof(MainFile).Assembly`） |
-| `SolverCompat/SolverCompatPatches.cs` | 15 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
+| `SolverCompat/SolverCompatPatches.cs` | 16 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
 | `SolverCompat/SeleeSimContext.cs` | 共享模拟上下文：`EntryOf`、能力查/改/移除、叠加/共鸣事件派发、数值读取、`ApplyEntryUpgradeKeywords` |
 | `SolverCompat/SeleeCardRecipes.cs` | 全部卡牌配方（按 Entry 分发） |
 | `SolverCompat/SeleePowerRecipes.cs` | 全部能力配方 + `SeleePowerRuntimeVar`（运行时变量桥） |
 | `SolverCompat/SeleeRelicRecipes.cs` | 遗物钩子配方 |
 | `SolverCompat/Selee.SolverCompat.csproj` | 独立兼容包项目（引用 Selee/sts2/CombatSolver + Publicize） |
 
-### 4.2 补丁清单（当前 15 个）
+### 4.2 补丁清单（当前 16 个）
 
 | # | 目标 | 作用 |
 | --- | --- | --- |
 | 1 | `VanillaRootGate.ValidateVanillaOnly` 前缀 | Selee 感知门禁（放行 sts2/Selee/BaseLib，其他模组仍按原语义报错） |
 | 1b | `VanillaRootGate.CheckModelType(Type, string)` 前缀（1.1.1+，反射可选） | 同一放行判定；1.1.1 起 `PreRegisterPoolsAndTokens` 直调它校验卡池，只补 1 会抛 `Unsupported gameplay card_pool extension`（见适配记录 §4.21） |
+| 16 | `SolverDisplayNames.CaptureCanonicalTitle` 前缀（1.1.1+，反射可选） | 把 Selee 卡写入规范显示名表；求解器跳过非原版卡导致路线只显示英文 Entry（见适配记录 §4.22） |
 | 2 | `HotRootBuilder.BuildFromLive` 后缀 | 每回合根修复（def 元数据/预注册/遗物分桶/ActiveHookMask） |
 | 3 | `HotCombatEngine.ExecuteCardEffects` 前缀 | 按 Entry 分发卡牌配方，跳过空字节码 |
 | 4 | `HotCombatEngine.DispatchSinglePowerHook` 前缀 | 按 Entry 分发能力钩子配方 |
@@ -326,6 +328,8 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 | `DEPLOY_REPLAN reason=card_missing`「找不到计划中的手牌状态」 | 计划/实机卡牌状态键不一致：自定义关键词 token、升级后关键词变化（落英+ 保留） | 补丁 9（关键词 token 过滤）/ 补丁 11（UpgradeCard 同步） |
 | 「预测状态与实机不一致」暂停 + `STATE_DIFF` 缺能力/HP 偏差 | 能力钩子缺主体校验或结算错误（典型：AfterDamageReceived 缺 TargetSlot） | 补丁/配方修正（`docs/开发经验/求解器适配/AfterDamageReceived能力必须校验TargetSlot等于OwnerSlot-受伤触发.md`） |
 | 模拟**多**一个 `SELEE-YU_HE_POWER`（实机没有），`P` 字段后续条目整体位移若干条 | 配方漏了实机钩子的"堆空早退"：仁术 `drawPile.Cards.Count == 0 → return`；STS2 洗牌发生在回合开始抽牌里，抽牌堆抽空、弃牌堆未洗的那一回合仁术整段空过 | 配方加 `if (s.DrawCount == 0) return;`（适配记录 §4.14 / `docs/开发经验/求解器适配/配方复刻实机钩子早退守卫-空抽牌堆不给愈合-RenShuPower.md`） |
+| `STATE_DIFF` 只有 `energy`：`expected={3} actual={999}`（或实际能量每回合恒为 999、出牌不减少） | 第三方 mod 修改了实机规则（典型：Loadout tilde-key `infinite_energy` 回合开始/重置恢复 999，且跳过 `LoseEnergy`/`LoseStars`）；不属于本mod适配范围 | **默认只展示根因不修复**：在回复中给出证据（问题包字段/日志/第三方 mod 开关），不引用、不探测、不调用、不适配第三方 mod；建议用户关闭/移除该第三方 mod 或另行处理 |
+| 路线/覆盖层里希儿卡牌只显示英文 Entry（如 `SELEE-KAI_QI_MEN_FEI`），其他名称正常 | 求解器 1.1.1 `SolverDisplayNames.CaptureCanonicalTitle` 跳过非 `sts2.dll` 卡牌，规范显示名表没有希儿卡，回退 `cardId` | 补丁 16（Prefix 写入 Selee 卡 `CardTitle`），见适配记录 §4.22 |
 | `P` 字段里某个希儿能力**条数不同**（如 `expected` 一条 `七拳碎海=6`、`actual` 两条 `1`+`5`，后续条目整体位移） | `Instanced` 能力的自我扣层走了 `FindPowerIndex`（永远扣第一条）：引擎每个实例派发一次钩子，两条 `{2,6}` 被扣成 `{6}`，总层数相同但实例结构不同 | 用钩子给的 `powerIdx` 调 `SeleeSim.DecrementPowerAt`；若扣层前先改过能力数组（如灵羽沐心先加星环能级），先记 `PowerOccurrenceAt` 再用 `DecrementPowerOccurrence` 重定位（适配记录 §4.20 / `docs/开发经验/求解器适配/实例化能力Instanced自我扣层不能走FindPowerIndex-七拳碎海-灵羽沐心-occurrence.md` / 离线 TC13） |
 | 每回合都重搜 + 重算战损上升暂停 | 能力运行时变量进入 def 变量表 → 指纹每回合必不同 | 补丁 10（IsSemanticVar 排除 + `SeleePowerRuntimeVar`/Aux 桥接） |
 | `STATE_DIFF` 只有 `E*.hp`（其余 hp/牌堆/能力表全一致），差值只有几点 | 某个伤害来源建模错了：卡牌漏配方（模拟 0 伤害）或**实机钩子因接口签名不对而静默失效、配方仍按卡面建模**（C# 默认接口实现陷阱）；两个反向错误可能相抵成小差值 | 数"卡牌类数量 vs 配方数量"找漏配；逐项对账该回合每个伤害来源；`ISeleeHook` 实现类用离线 TC8 校验签名（适配记录 §4.15 / `docs/开发经验/求解器适配/默认接口实现+可选参数吞掉重载-共鸣类能力失效-GetInterfaceMap.md`） |
