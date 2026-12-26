@@ -61,6 +61,10 @@ internal static class SeleeAudio
     private const string DianShuiJingLianRippleFile = "dian_shui_jing_lian_ripple.wav";
     private const string JiJiuXunLianWrapFile = "ji_jiu_xun_lian_wrap.wav";
     private const string JiJiuXunLianHealFile = "ji_jiu_xun_lian_heal.wav";
+    private const string KaiQiMenFeiOpenFile = "kai_qi_men_fei_open.wav";
+    private const string KaiQiMenFeiSealFile = "kai_qi_men_fei_seal.wav";
+    private const string QiQuanSuiHaiChargeFile = "qi_quan_sui_hai_charge.wav";
+    private const string QiQuanSuiHaiShatterFile = "qi_quan_sui_hai_shatter.wav";
 
     public static void PlaySweep()
     {
@@ -505,6 +509,46 @@ internal static class SeleeAudio
     {
         if (TestMode.IsOn) return null;
         return Audio.PlaySfx(JiJiuXunLianHealFile, volume: -2f, pitchVariation: 0.025f);
+    }
+
+    /// <summary>
+    /// Mechanical latches and spatial suction of 「开启门扉」. The main opening transient lands at
+    /// about 0.60s, just as the oval gate reaches full width. The director stops it on interruption.
+    /// </summary>
+    public static AudioStreamPlayer? PlayKaiQiMenFeiOpen()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(KaiQiMenFeiOpenFile, volume: -2f, pitchVariation: 0.018f);
+    }
+
+    /// <summary>Descending coordinate-lock chime of 「开启门扉」; 叠加 adds a quiet violet low echo.</summary>
+    public static AudioStreamPlayer? PlayKaiQiMenFeiSeal(bool empowered)
+    {
+        if (TestMode.IsOn) return null;
+        var player = Audio.PlaySfx(
+            KaiQiMenFeiSealFile,
+            volume: -1.5f,
+            pitchVariation: 0.018f,
+            basePitch: empowered ? 1.06f : 1f);
+        if (empowered)
+        {
+            Audio.PlaySfx(KaiQiMenFeiSealFile, volume: -8f, pitchVariation: 0.012f, basePitch: 0.78f);
+        }
+        return player;
+    }
+
+    /// <summary>Seven compact underwater knuckle thumps and a rising pressure lock of 「七拳碎海」.</summary>
+    public static AudioStreamPlayer? PlayQiQuanSuiHaiCharge()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(QiQuanSuiHaiChargeFile, volume: -1.5f, pitchVariation: 0.018f);
+    }
+
+    /// <summary>Sub-heavy seventh punch and opaque ocean-plate rupture, played on the shatter frame.</summary>
+    public static AudioStreamPlayer? PlayQiQuanSuiHaiShatter()
+    {
+        if (TestMode.IsOn) return null;
+        return Audio.PlaySfx(QiQuanSuiHaiShatterFile, volume: -0.5f, pitchVariation: 0.015f);
     }
 
     /// <summary>Stops a sound early (no-op when the player is gone or already finished).</summary>

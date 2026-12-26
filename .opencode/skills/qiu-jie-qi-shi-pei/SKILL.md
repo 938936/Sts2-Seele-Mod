@@ -34,7 +34,7 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 
 | 机制 | 要点（寻找注入缝的依据） |
 | --- | --- |
-| 门禁 | `VanillaRootGate.ValidateVanillaOnly` 要求战斗根内所有模型来自 sts2.dll；外来模型抛 `IncompatibleGameplayModException` → 覆盖层「求解器暂未适配此内容性 Mod」。唯一入口是替换该门禁。（CombatSolver ≤1.0.9 另有 Rust 内核资格检查，本mod内容会使其自动失格回退 C# HotKernel；1.1.0 起 Rust 内核已整体移除，不存在该检查。） |
+| 门禁 | `VanillaRootGate.ValidateVanillaOnly` 要求战斗根内所有模型来自 sts2.dll；1.1.1 起 `HotRootBuilder.PreRegisterPoolsAndTokens` 还会直调 `VanillaRootGate.CheckModelType(Type, string)` 校验可用卡池（`scope=card_pool`）；外来模型抛 `IncompatibleGameplayModException` → 覆盖层「求解器暂未适配此内容性 Mod」。两个入口都要替换（补丁 1 + 1b）。（CombatSolver ≤1.0.9 另有 Rust 内核资格检查，本mod内容会使其自动失格回退 C# HotKernel；1.1.0 起 Rust 内核已整体移除，不存在该检查。） |
 | 定义导入 | 卡牌/能力**数值**从实机 CardModel/PowerModel 动态提取（费用/伤害/格挡/变量/关键词/目标）；**效果**查静态目录（原版卡→字节码，原版能力→HookMask）。未知 Entry 导入为**静默无效**（不崩溃）：卡牌空字节码、能力 HookMask=None。 |
 | 效果执行 | `HotCombatEngine.ExecuteCardEffects` 是卡牌效果的唯一漏斗（字节码/自定义卡都经它）。 |
 | 能力钩子 | `HotCombatEngine.DispatchSinglePowerHook` 是能力钩子的唯一漏斗（按 def.HookMask 过滤后）。 |
@@ -115,19 +115,20 @@ description: 让内容mod（卡牌/能力/遗物/药水/角色）适配"战斗�
 | `SolverCompat/Selee.SolverCompat.json` | 清单：id `Selee.SolverCompat`，`dependencies: [Selee, CombatSolver]`，`has_pck: false` |
 | `SolverCompat/SolverCompatInit.cs` | `[ModInitializer]` 入口：依赖都在时调用 `CompatEntry.Install()` |
 | `SolverCompat/CompatEntry.cs` | 入口：`VerifySeams` 自检、注册配方、安装补丁、安装/禁用日志 |
-| `SolverCompat/SolverCompatGate.cs` | Selee 感知门禁（替换 `VanillaRootGate.ValidateVanillaOnly`）；`HasSeleeContent` 供 Rust 资格补丁用（`SeleeAssembly = typeof(MainFile).Assembly`） |
-| `SolverCompat/SolverCompatPatches.cs` | 14 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
+| `SolverCompat/SolverCompatGate.cs` | Selee 感知门禁（替换 `VanillaRootGate.ValidateVanillaOnly`，并以 `IsAllowedModelType` 供 `CheckModelType` 补丁复用）；`HasSeleeContent` 供 Rust 资格补丁用（`SeleeAssembly = typeof(MainFile).Assembly`） |
+| `SolverCompat/SolverCompatPatches.cs` | 15 个 Harmony 补丁 + `HotRulesAccess`（backing-field 反射）+ `HotRulesRepair`（每根修复） |
 | `SolverCompat/SeleeSimContext.cs` | 共享模拟上下文：`EntryOf`、能力查/改/移除、叠加/共鸣事件派发、数值读取、`ApplyEntryUpgradeKeywords` |
 | `SolverCompat/SeleeCardRecipes.cs` | 全部卡牌配方（按 Entry 分发） |
 | `SolverCompat/SeleePowerRecipes.cs` | 全部能力配方 + `SeleePowerRuntimeVar`（运行时变量桥） |
 | `SolverCompat/SeleeRelicRecipes.cs` | 遗物钩子配方 |
 | `SolverCompat/Selee.SolverCompat.csproj` | 独立兼容包项目（引用 Selee/sts2/CombatSolver + Publicize） |
 
-### 4.2 补丁清单（当前 14 个）
+### 4.2 补丁清单（当前 15 个）
 
 | # | 目标 | 作用 |
 | --- | --- | --- |
 | 1 | `VanillaRootGate.ValidateVanillaOnly` 前缀 | Selee 感知门禁（放行 sts2/Selee/BaseLib，其他模组仍按原语义报错） |
+| 1b | `VanillaRootGate.CheckModelType(Type, string)` 前缀（1.1.1+，反射可选） | 同一放行判定；1.1.1 起 `PreRegisterPoolsAndTokens` 直调它校验卡池，只补 1 会抛 `Unsupported gameplay card_pool extension`（见适配记录 §4.21） |
 | 2 | `HotRootBuilder.BuildFromLive` 后缀 | 每回合根修复（def 元数据/预注册/遗物分桶/ActiveHookMask） |
 | 3 | `HotCombatEngine.ExecuteCardEffects` 前缀 | 按 Entry 分发卡牌配方，跳过空字节码 |
 | 4 | `HotCombatEngine.DispatchSinglePowerHook` 前缀 | 按 Entry 分发能力钩子配方 |
@@ -318,7 +319,7 @@ CombatSolver-1.0.6-TERROR_EEL_ELITE-<id>/
 
 | 症状 | 根因 | 修复 |
 | --- | --- | --- |
-| 「求解器暂未适配此内容性 Mod：X」 | `VanillaRootGate` 硬拒绝 | 补丁 1（Selee 感知门禁） |
+| 「求解器暂未适配此内容性 Mod：X」 | `VanillaRootGate` 硬拒绝（1.1.1 起还可能来自 `PreRegisterPoolsAndTokens` 直调 `CheckModelType` 的卡池校验） | 补丁 1 + 1b（Selee 感知门禁） |
 | `ArgumentOutOfRangeException: Unsupported CardKeyword value` | 自定义 [CustomEnum] 关键词越界 | 补丁 9（ToMask → None） |
 | 路线全是"直接结束"/「未找到生还路线」，日志一切正常 | 卡牌 Entry 前缀不匹配（BaseLib `PrefixIdPatch` 加 `SELEE-`）→ 配方全部未命中 | 用 `SeleeSim.EntryOf` 统一注册/查找（`docs/开发经验/工程与排错/BaseLib自定义模型Entry增加根命名空间前缀-PrefixIdPatch-EntryOf.md`） |
 | 正常出牌但效果缺失 | 配方未注册/Effect 为空、能力未预注册 def | 检查注册表与 `PreRegisterReferencedPowers`（根修复日志） |

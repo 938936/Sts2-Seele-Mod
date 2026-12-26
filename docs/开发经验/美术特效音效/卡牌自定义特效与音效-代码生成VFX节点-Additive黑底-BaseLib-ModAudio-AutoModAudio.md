@@ -334,3 +334,27 @@
 **验证：** 普通版两次量子叠加 3→5→7，第二次手牌 8→9；升级版量子叠加 3→5、手牌 6→8；Instant 约 560ms，量子叠加 5→7、手牌 9→10。`dotnet build` 0 警告 0 错误，`dotnet publish -c Debug` 校验通过，PCK 1081 条目含 4 张新贴图、2 个 WAV 与新脚本；`godot.log` 有两个 `Creating new player for Sfx`，无本卡缺资源/Tween/异常；编码检查 361 文件通过。视觉抓帧因 Windows 锁屏未完整验收，详见 `docs/测试报告/点水惊涟特效音效测试_2026-12-25-12-35-16.md`。预算：Updream 20/200（485→465）；Meowa 6/25（240→234）。
 
 **方案来源：** 卡图元素拆解；Updream/Meowa 焦点素材 + 本地派生/混音；「海涌生息」的即时结算探测与自主导演、`BackCombatVfxContainer` 分层、「幻蝶涟漪」蝴蝶与回游曲线、既有实机状态/日志验证流程。
+
+---
+
+> 开启门扉（2026-12-25）
+
+**用户需求：** 参考卡图（青蓝分段星环门扉、黑暗门内星涡、紫黑缠流）与效果（全体虚弱；叠加改为全体易伤 + 虚弱）添加音效和特效，尽量避免与其他卡牌雷同；Updream 200 / Meowa 25。
+
+**实现方案：**
+
+- **独立视觉语言：** 采用「纵向细缝开门 → 敌群后方金属椭圆门框展开 → 紫黑缠流锁定各目标 → 青色坐标括号和菱形缝印记」，叠加版增加延迟 0.13s 的紫色回波括号与第二道门扉椭圆脉冲。不是通用光环、地面法阵、刀光、水波或光束。门扉固定高 470px，敌人 Hitbox 不参与尺寸计算。
+- **不透明门内空间：** AI 黑底图若只做 luma→alpha 并把整张图 Additive，会把门框金属和黑色门内空间一起抹掉，退化成普通发光环。`make_kai_qi_men_fei.py` 分别生成：普通混合 body（luma alpha 保留侧锁/缠流，另用拟合外椭圆 mask 将门内填为不透明黑）与只含发光结构的同布局 bloom。运行时顺序为后层柔光 → Additive bloom → 普通混合门框 → 门内三条旋转星涡；前层只放缠流、锁框与星屑。
+- **多目标路径：** `KaiQiMenFeiVfx` 预建每个目标两条贝塞尔缠流（宽紫外缘 + 近黑本体 + 细青/紫边），命中后 0.19s 沿路径生长并持续小幅摆动；目标锁框由四个独立直角 `Line2D`、闭合菱形和竖缝构成，避免一个 `Line2D` 连接不相交角点。所有节点由同一导演销毁，没有逐目标 one-shot 孤儿节点。
+- **结算与清理：** `KaiQiMenFeiPresentation` 使用 `OpenSeconds=0.56`、`TotalSeconds=1.56`，卡牌 `WaitOpenAsync()`（`Cmd.Wait`）→ `Impact()`（锁印音 + 缠流/括号/脉冲）→ `PowerCmd.Apply` → `WaitFinishAsync()`（导演 TCS + `Cmd.Wait` 兜底）→ `finally Abort()`。叠加版在 `PlayKaiQiMenFeiSeal(true)` 中额外叠一条 -8dB、0.78 basePitch 的低回声。Instant 下等待同步完成并在 deferred `_Ready` 前 Abort，不留下音效或后层。
+- **音效：** Meowa 2s 机械门闩/空间吸附（4）与 1s 下行锁印（2）。脚本用 `smooth_band` 保留低噪原始层，叠加三段机械解锁铃、420→92Hz 吸附滑音与 880→587→392Hz 下行锁印，输出 1.35s/0.78s 16-bit 单声道 PCM；>6kHz 能量约 0.02%/0.00%。新 WAV 的 `.import` 改 `compress/mode=0`，两张缩放门扉 PNG 开 mipmaps。
+
+**踩过的坑：**
+
+1. **锁屏会让外部抓帧全部失效，但游戏仍可通过 HTTP 结算。** `ImageGrab` 连续输出锁屏画面，`PrintWindow` 在锁屏状态下单帧需数秒；不要据此误判特效缺失，也不要仅凭 state 正确宣布视觉通过。
+2. **Agent `/action` 同时只允许一个动作在飞。** 出牌请求与 `run_console_command screenshot` 并发会得到 `action_in_flight`，不能用两个 HTTP 线程绕过。
+3. **可靠的短期视觉验收法：** 临时在 VFX `_Process` 的自时钟阈值调用 `GetViewport().GetTexture().GetImage().SavePng("user://...")`，可直接抓游戏视口且不受 Windows 锁屏影响；按时间轴保存 7 帧后，必须删除临时代码、重新 publish 并 grep 确认无 `SavePng`/debug 残留。正式实现不应保留逐帧磁盘写入。
+
+**验证：** 存档1普通版双敌仅 1 层虚弱；叠加版双敌 2 层易伤 + 2 层虚弱、叠加 3→2；三构装体各出现独立锁印，神器按原版规则抵消易伤而虚弱正常；7 帧视口图确认开门/缠流/双色锁印/淡出完整；Instant 约 63ms，数值正确无残留。`dotnet build` 0 警告 0 错误，最终 `dotnet publish -c Debug` 校验通过（PCK 1107 条目），`git diff --check` 与 386 文件编码检查通过。测试报告：`docs/测试报告/开启门扉特效音效测试_2026-12-25-21-18-45.md`。预算：Updream 实际 25/200（445→420）；Meowa 实际 6/25（230→224）。
+
+**方案来源：** 卡图与卡牌效果；Updream `qwen-image-3.0-pro` 卡图参考生成独立门框，Meowa 两段 SFX；普通/加色分层与导演模式复用本文既有案例，锁屏内部视口抓帧为本次构建验证中形成的临时测试方案。

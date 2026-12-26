@@ -1,0 +1,14 @@
+{
+  "job_id": "job_a20f6f83c9f64ccd947224d2c1a24c39",
+  "status": "success",
+  "outputs": [
+    {
+      "output_key": "primary",
+      "role": "primary",
+      "media_type": "audio",
+      "mime_type": "audio/mpeg",
+      "path": "C:\\Users\\joyce\\Documents\\sts_mods\\SeleeMod\\Selee\\tools\\vfx\\source\\qi_quan_shatter\\sfx-job_a20f\\01_primary.mp3"
+    }
+  ],
+  "workflow_name": "sound_effect_generator"
+}

@@ -132,6 +132,15 @@ internal static class SolverCompatGate
         return sawSelee;
     }
 
+    /// <summary>True when <paramref name="type"/> comes from an assembly this compat layer is
+    /// allowed to pass through the solver's vanilla root gate (sts2, Selee, BaseLib).</summary>
+    public static bool IsAllowedModelType(Type type)
+    {
+        Assembly asm = type.Assembly;
+        return asm == VanillaAssembly || asm == SeleeAssembly
+            || (BaseLibAssembly != null && asm == BaseLibAssembly);
+    }
+
     private static bool CheckModel(AbstractModel? model, string scope)
     {
         if (model == null)
@@ -139,7 +148,7 @@ internal static class SolverCompatGate
 
         Type type = model.GetType();
         Assembly asm = type.Assembly;
-        if (asm == VanillaAssembly || asm == SeleeAssembly || (BaseLibAssembly != null && asm == BaseLibAssembly))
+        if (IsAllowedModelType(type))
             return asm == SeleeAssembly;
 
         // Foreign gameplay content from a mod we have not adapted: keep the solver's

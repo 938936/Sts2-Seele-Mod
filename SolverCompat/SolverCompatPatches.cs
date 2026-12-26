@@ -72,6 +72,24 @@ internal static class SolverCompatPatches
         MethodInfo gate = AccessTools.Method(typeof(VanillaRootGate), nameof(VanillaRootGate.ValidateVanillaOnly))!;
         harmony.Patch(gate, prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(GatePrefix)));
 
+        // 1b. VanillaRootGate.CheckModelType — CombatSolver 1.1.1 (commit 65d234d2) extracted the
+        //     per-model check into this helper and calls it directly from
+        //     HotRootBuilder.PreRegisterPoolsAndTokens (eligible card pools) as well as from
+        //     ValidateVanillaOnly. Patching only ValidateVanillaOnly left those direct calls
+        //     unguarded, so any Selee card in an unlocked card pool aborted BuildFromLive with
+        //     "Unsupported gameplay card_pool extension ... from mod Selee" before the search
+        //     could even start. Optional via reflection so older 1.1.0 builds still work.
+        MethodInfo? checkModelType = typeof(VanillaRootGate).GetMethod(
+            "CheckModelType",
+            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static,
+            binder: null,
+            new[] { typeof(Type), typeof(string) },
+            modifiers: null);
+        if (checkModelType != null)
+            harmony.Patch(checkModelType, prefix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(CheckModelTypePrefix)));
+        else
+            MainFile.Logger.Info("[Selee/SolverCompat] CombatSolver has no VanillaRootGate.CheckModelType (pre-1.1.1); pool gate patch skipped.");
+
         MethodInfo build = AccessTools.Method(typeof(HotRootBuilder), nameof(HotRootBuilder.BuildFromLive))!;
         harmony.Patch(build, postfix: new HarmonyMethod(typeof(SolverCompatPatches), nameof(BuildFromLivePostfix)));
 
@@ -366,6 +384,16 @@ internal static class SolverCompatPatches
     {
         SolverCompatGate.Validate(state);
         return false; // skip original
+    }
+
+    /// <summary>
+    /// Per-type variant of the Selee-aware gate used directly by
+    /// <c>HotRootBuilder.PreRegisterPoolsAndTokens</c> (CombatSolver 1.1.1+): allowed model
+    /// assemblies pass, foreign content mods still fall through to the original throw.
+    /// </summary>
+    private static bool CheckModelTypePrefix(Type type, string scope)
+    {
+        return !SolverCompatGate.IsAllowedModelType(type);
     }
 
     // =====================================================================

@@ -107,6 +107,7 @@ internal static class Program
 
             SilenceMainThreadProbe(sts2);
             InstallCompatRecipes(compat);
+            RunPoolGateCases();
 
             HotRules fixedRules = BuildRules(baiHuaMask: HotHookMask.ModifyMaxEnergy);
             (int hpFixed, int yuHeFixed, int exhaustFixed, int drawFixed) =
@@ -2676,6 +2677,39 @@ internal static class Program
     private const ushort LampTanSuoPowerDefId = 1;
     private const ushort LampDieJiaPowerDefId = 2;
     private const ushort LampRelicDefId = 1;
+
+    /// <summary>
+    /// TC14 (CombatSolver 1.1.1): HotRootBuilder.PreRegisterPoolsAndTokens calls
+    /// VanillaRootGate.CheckModelType directly for every eligible card in a generation pool.
+    /// The compat gate must let Selee card types through there while still rejecting foreign mods.
+    /// </summary>
+    private static void RunPoolGateCases()
+    {
+        try
+        {
+            Type seleeCard = Type.GetType("Selee.SeleeCode.Cards.AnChao, Selee", throwOnError: true)!;
+            VanillaRootGate.CheckModelType(seleeCard, "card_pool");
+            Record("[TC14 pool gate] Selee card type allowed (no throw)");
+            Check(true, "TC14 Selee card type passes VanillaRootGate.CheckModelType (card_pool)");
+
+            bool foreignThrew = false;
+            try
+            {
+                VanillaRootGate.CheckModelType(typeof(Program), "card_pool");
+            }
+            catch (CombatSolver.IncompatibleGameplayModException)
+            {
+                foreignThrew = true;
+            }
+            Record($"[TC14 pool gate] foreign type threw={foreignThrew} (expected True)");
+            Check(foreignThrew, "TC14 foreign mod type still rejected by CheckModelType");
+        }
+        catch (Exception ex)
+        {
+            Record($"[TC14 pool gate] EXCEPTION {ex}");
+            Check(false, "TC14 pool gate cases did not throw");
+        }
+    }
 
     private static void RunUnsettlingLampApplierCases(Assembly compat)
     {

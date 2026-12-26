@@ -1,0 +1,14 @@
+{
+  "job_id": "job_843828acf398458ca53fd8f186cf8f61",
+  "status": "success",
+  "outputs": [
+    {
+      "output_key": "primary",
+      "role": "primary",
+      "media_type": "audio",
+      "mime_type": "audio/mpeg",
+      "path": "C:\\Users\\joyce\\Documents\\sts_mods\\SeleeMod\\Selee\\tools\\vfx\\source\\qi_quan_charge\\sfx-job_8438\\01_primary.mp3"
+    }
+  ],
+  "workflow_name": "sound_effect_generator"
+}
